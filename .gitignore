@@ -55,3 +55,9 @@ Thumbs.db
 *.env.*
 *.pem
 *.key
+
+# PRD & Internal Planning Docs
+docs/*prd*
+docs/PRD*
+**/prd*.md
+**/PRD*.md

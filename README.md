@@ -88,8 +88,7 @@ ScrDeck/
 ├── bindings/               # Generated UniFFI bindings:
 │   ├── kotlin/             # Kotlin bindings for Android (`uniffi.scrdeck_core.*`)
 │   └── swift/              # Swift bindings for iPadOS (`ScrDeckCore`)
-└── docs/                   # Product Requirements Document & Technical Specs
-    └── prd_tech_stack_scrdeck.md
+└── docs/                   # Architecture notes & technical specifications
 ```
 
 ---
