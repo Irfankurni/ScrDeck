@@ -1,0 +1,146 @@
+#[cfg(feature = "gui")]
+use crate::pairing::{generate_pairing_info, PairingInfo};
+use crate::settings::HostSettings;
+use crate::telemetry::TelemetryMetrics;
+#[cfg(feature = "gui")]
+use scrdeck_core::discovery::DeviceBrowser;
+use scrdeck_core::discovery::DiscoveredHost;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+#[cfg(feature = "gui")]
+use std::time::Duration;
+use tokio::sync::RwLock;
+
+/// Application state shared with Tauri frontend commands
+pub struct AppState {
+    pub settings: Arc<RwLock<HostSettings>>,
+    pub port: u16,
+    pub host_name: String,
+    pub telemetry: Arc<RwLock<TelemetryMetrics>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DiscoveredDeviceDto {
+    pub instance_name: String,
+    pub host_name: String,
+    pub port: u16,
+    pub addresses: Vec<String>,
+    pub device_name: String,
+    pub os_type: String,
+    pub version: String,
+}
+
+impl From<DiscoveredHost> for DiscoveredDeviceDto {
+    fn from(h: DiscoveredHost) -> Self {
+        Self {
+            instance_name: h.instance_name,
+            host_name: h.host_name,
+            port: h.port,
+            addresses: h.addresses.into_iter().map(|a| a.to_string()).collect(),
+            device_name: h.device_name,
+            os_type: h.os_type,
+            version: h.version,
+        }
+    }
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn get_pairing_info_cmd(
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<PairingInfo, String> {
+    Ok(generate_pairing_info(state.port, &state.host_name))
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn get_settings_cmd(
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<HostSettings, String> {
+    let settings = state.settings.read().await;
+    Ok(settings.clone())
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn update_settings_cmd(
+    new_settings: HostSettings,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<(), String> {
+    let mut settings = state.settings.write().await;
+    *settings = new_settings;
+    tracing::info!("Updated host settings: {:?}", *settings);
+    Ok(())
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn scan_discovered_devices_cmd() -> std::result::Result<Vec<DiscoveredDeviceDto>, String> {
+    let browser = DeviceBrowser::start().map_err(|e| e.to_string())?;
+
+    // Quick scan for active devices on LAN (up to 350ms)
+    let mut devices = Vec::new();
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(350) {
+        if let Ok(Some(dev)) = browser.recv_timeout(Duration::from_millis(50)) {
+            devices.push(DiscoveredDeviceDto::from(dev));
+        }
+    }
+    let _ = browser.stop();
+    Ok(devices)
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn toggle_input_only_cmd(
+    enabled: bool,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<(), String> {
+    let mut settings = state.settings.write().await;
+    settings.input_only = enabled;
+    tracing::info!("Input-Only mode set to: {enabled}");
+    Ok(())
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn toggle_clipboard_cmd(
+    enabled: bool,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<(), String> {
+    let mut settings = state.settings.write().await;
+    settings.clipboard_sync_enabled = enabled;
+    tracing::info!("Clipboard sync enabled set to: {enabled}");
+    Ok(())
+}
+
+#[cfg(feature = "gui")]
+#[tauri::command]
+pub async fn get_telemetry_cmd(
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<TelemetryMetrics, String> {
+    let telem = state.telemetry.read().await;
+    Ok(telem.clone())
+}
+
+#[cfg(feature = "gui")]
+pub fn run_tauri_app(app_state: AppState) {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(app_state)
+        .setup(|app| {
+            crate::tray::setup_tray(app.handle())?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_pairing_info_cmd,
+            get_settings_cmd,
+            update_settings_cmd,
+            scan_discovered_devices_cmd,
+            toggle_input_only_cmd,
+            toggle_clipboard_cmd,
+            get_telemetry_cmd,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

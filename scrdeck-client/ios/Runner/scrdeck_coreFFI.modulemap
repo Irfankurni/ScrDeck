@@ -1,0 +1,4 @@
+module scrdeck_coreFFI {
+    header "scrdeck_coreFFI.h"
+    export *
+}

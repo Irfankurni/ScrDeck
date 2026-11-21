@@ -1,0 +1,194 @@
+import 'dart:async';
+import 'package:flutter/services.dart';
+import '../models/host_device.dart';
+import '../models/telemetry_metrics.dart';
+
+/// Bridge between Flutter UI, Native Platform Channels (Android MediaCodec / iOS VideoToolbox),
+/// and Mozilla UniFFI bindings from `scrdeck-core`.
+class NativeBridge {
+  static final NativeBridge instance = NativeBridge._internal();
+  NativeBridge._internal();
+
+  static const MethodChannel _bridgeChannel = MethodChannel('com.scrdeck/bridge');
+  static const EventChannel _telemetryEventChannel = EventChannel('com.scrdeck/telemetry');
+  static const EventChannel _clipboardEventChannel = EventChannel('com.scrdeck/clipboard');
+  static const EventChannel _discoveryEventChannel = EventChannel('com.scrdeck/discovery');
+
+  int? _activeTextureId;
+  int? get activeTextureId => _activeTextureId;
+
+  Stream<ClientTelemetry>? _telemetryStream;
+  Stream<String>? _clipboardStream;
+  Stream<List<HostDevice>>? _discoveryStream;
+
+  /// Initializes the native hardware video decoder (MediaCodec on Android, VideoToolbox on iOS)
+  /// and binds it to a Flutter Texture surface.
+  Future<int> initDecoder({int width = 1920, int height = 1080}) async {
+    try {
+      final int textureId = await _bridgeChannel.invokeMethod('initDecoder', {
+        'width': width,
+        'height': height,
+      }) ?? -1;
+      _activeTextureId = textureId;
+      return textureId;
+    } on PlatformException {
+      // Fallback for desktop / development preview simulator
+      _activeTextureId = 0;
+      return 0;
+    } on MissingPluginException {
+      _activeTextureId = 0;
+      return 0;
+    }
+  }
+
+  /// Connects to a ScrDeck host using UniFFI QUIC client session
+  Future<bool> connectHost({
+    required String ip,
+    required int port,
+    required String pin,
+    required DisplayMode mode,
+  }) async {
+    try {
+      final bool success = await _bridgeChannel.invokeMethod('connectHost', {
+        'ip': ip,
+        'port': port,
+        'pin': pin,
+        'mode': mode.name,
+      }) ?? false;
+      return success;
+    } on MissingPluginException {
+      return true; // Mock success in test/web environments
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// Gracefully disconnects session and releases decoder surface
+  Future<void> disconnect() async {
+    try {
+      await _bridgeChannel.invokeMethod('disconnect');
+      _activeTextureId = null;
+    } catch (_) {}
+  }
+
+  /// Injects relative cursor movement into host via reliable stream
+  Future<void> sendCursorDelta(double dx, double dy) async {
+    try {
+      await _bridgeChannel.invokeMethod('sendCursorDelta', {
+        'dx': dx,
+        'dy': dy,
+      });
+    } catch (_) {}
+  }
+
+  /// Injects smooth scroll event into host
+  Future<void> sendScroll(double dx, double dy) async {
+    try {
+      await _bridgeChannel.invokeMethod('sendScroll', {
+        'dx': dx,
+        'dy': dy,
+      });
+    } catch (_) {}
+  }
+
+  /// Injects mouse button click/press (0=Left, 1=Middle, 2=Right)
+  Future<void> sendMouseButton(int buttonIndex, bool isDown) async {
+    try {
+      await _bridgeChannel.invokeMethod('sendMouseButton', {
+        'button': buttonIndex,
+        'isDown': isDown,
+      });
+    } catch (_) {}
+  }
+
+  /// Injects keyboard key event with modifier masks
+  Future<void> sendKey({
+    required int keycode,
+    required bool isDown,
+    bool ctrl = false,
+    bool alt = false,
+    bool shift = false,
+    bool meta = false,
+  }) async {
+    try {
+      await _bridgeChannel.invokeMethod('sendKey', {
+        'keycode': keycode,
+        'isDown': isDown,
+        'ctrl': ctrl,
+        'alt': alt,
+        'shift': shift,
+        'meta': meta,
+      });
+    } catch (_) {}
+  }
+
+  /// Syncs clipboard text to remote host
+  Future<void> sendClipboard(String text) async {
+    try {
+      await _bridgeChannel.invokeMethod('sendClipboard', {
+        'text': text,
+      });
+    } catch (_) {}
+  }
+
+  /// Starts mDNS discovery polling
+  Future<void> startDiscovery() async {
+    try {
+      await _bridgeChannel.invokeMethod('startDiscovery');
+    } catch (_) {}
+  }
+
+  /// Telemetry stream from native hardware decoder (FPS, latency ms, Mbps, dropped frames)
+  Stream<ClientTelemetry> get telemetryStream {
+    _telemetryStream ??= _telemetryEventChannel
+        .receiveBroadcastStream()
+        .map<ClientTelemetry>((dynamic event) {
+          if (event is Map) {
+            return ClientTelemetry(
+              fps: (event['fps'] as num?)?.toDouble() ?? 60.0,
+              latencyMs: (event['latencyMs'] as num?)?.toDouble() ?? 12.0,
+              bitrateMbps: (event['bitrateMbps'] as num?)?.toDouble() ?? 15.0,
+              framesDecoded: (event['framesDecoded'] as num?)?.toInt() ?? 0,
+              droppedFramesPercent: (event['droppedPercent'] as num?)?.toDouble() ?? 0.0,
+            );
+          }
+          return const ClientTelemetry();
+        })
+        .handleError((_) => const ClientTelemetry());
+    return _telemetryStream!;
+  }
+
+  /// Incoming clipboard stream received from remote host
+  Stream<String> get incomingClipboardStream {
+    _clipboardStream ??= _clipboardEventChannel
+        .receiveBroadcastStream()
+        .map<String>((dynamic event) => event?.toString() ?? '')
+        .handleError((_) => '');
+    return _clipboardStream!;
+  }
+
+  /// Discovered host devices via mDNS
+  Stream<List<HostDevice>> get discoveredHostsStream {
+    _discoveryStream ??= _discoveryEventChannel
+        .receiveBroadcastStream()
+        .map<List<HostDevice>>((dynamic event) {
+          if (event is List) {
+            return event.map((item) {
+              final map = item as Map;
+              return HostDevice(
+                id: map['id']?.toString() ?? 'host',
+                name: map['name']?.toString() ?? 'Host Device',
+                ip: map['ip']?.toString() ?? '127.0.0.1',
+                port: (map['port'] as num?)?.toInt() ?? 8443,
+                osType: map['osType']?.toString() ?? 'Host OS',
+                isUsbDirect: map['isUsb'] == true,
+                latencyMs: (map['latency'] as num?)?.toDouble() ?? 12.0,
+              );
+            }).toList();
+          }
+          return <HostDevice>[];
+        })
+        .handleError((_) => <HostDevice>[]);
+    return _discoveryStream!;
+  }
+}

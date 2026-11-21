@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/scrdeck-core",
+    "crates/scrdeck-host",
+]
+resolver = "2"

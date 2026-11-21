@@ -1,0 +1,45 @@
+[package]
+name = "scrdeck-host"
+version = "0.1.0"
+edition = "2021"
+authors = ["ScrDeck Team"]
+description = "ScrDeck Host daemon, Tauri v2 desktop GUI, and CLI"
+
+[lib]
+name = "scrdeck_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "scrdeck"
+path = "src/main.rs"
+
+[features]
+default = []
+gui = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build"]
+
+[dependencies]
+scrdeck-core = { path = "../scrdeck-core" }
+
+# Tauri v2
+tauri = { version = "2.2", features = ["tray-icon"], optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
+
+# QR Code generation for pairing
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+# CLI Arguments
+clap = { version = "4.5", features = ["derive"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+if-addrs = "0.13"
+
+# Async & Runtime
+tokio = { version = "1.43", features = ["full"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+tauri-build = { version = "2.2", optional = true }

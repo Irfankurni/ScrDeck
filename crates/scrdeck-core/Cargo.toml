@@ -1,0 +1,40 @@
+[package]
+name = "scrdeck-core"
+version = "0.1.0"
+edition = "2021"
+authors = ["ScrDeck Team"]
+description = "Core networking, protocol definitions, and discovery engine for ScrDeck"
+
+[lib]
+name = "scrdeck_core"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+bincode = "1.3"
+bytes = "1.10"
+
+# Networking & Async
+quinn = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rcgen = "0.13"
+tokio = { version = "1.43", features = ["full"] }
+
+# Discovery
+mdns-sd = "0.13"
+flume = "0.11"
+
+# OS Level Clipboard & Input
+arboard = "3.7"
+enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
+
+# Error Handling & Logging
+thiserror = "2.0"
+tracing = "0.1"
+
+# UniFFI for Android & iPadOS Bindings
+uniffi = { version = "0.28", features = ["tokio", "cli"] }
+
+[dev-dependencies]
+tracing-subscriber = "0.3"

@@ -1,0 +1,57 @@
+# Rust & Cargo
+/target
+**/target
+**/*.rs.bk
+Cargo.lock
+
+# Tauri
+**/src-tauri/target
+**/gen/schemas/*.json
+
+# Flutter & Dart
+.dart_tool/
+**/.dart_tool/
+**/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+.widget_preview/
+**/.widget_preview/
+
+# Android
+**/.gradle/
+**/build/
+**/captures/
+**/android/local.properties
+**/android/app/debug
+**/android/app/profile
+**/android/app/release
+
+# iOS / macOS
+**/ios/Flutter/ephemeral/
+**/ios/Pods/
+**/ios/.symlinks/
+*.mode1v3
+*.mode2v3
+*.moved-aside
+*.pbxuser
+*.perspectivev3
+
+# IDEs & Editors
+.idea/
+**/.idea/
+.vscode/
+**/.vscode/
+*.iml
+*.ipr
+*.iws
+
+# OS Metadata & Secrets
+.DS_Store
+Thumbs.db
+*.log
+*.env
+*.env.*
+*.pem
+*.key
