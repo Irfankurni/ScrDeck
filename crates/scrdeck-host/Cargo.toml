@@ -19,6 +19,8 @@ gui = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build"]
 
 [dependencies]
 scrdeck-core = { path = "../scrdeck-core" }
+scrap = "0.5"
+openh264 = "0.6"
 
 # Tauri v2
 tauri = { version = "2.2", features = ["tray-icon"], optional = true }

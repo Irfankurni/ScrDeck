@@ -119,8 +119,8 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             "connectHost" -> {
                 val ip = call.argument<String>("ip") ?: "127.0.0.1"
                 val port = call.argument<Int>("port") ?: 8443
-                val width = (call.argument<Int>("width") ?: resources.displayMetrics.widthPixels).toUInt()
-                val height = (call.argument<Int>("height") ?: resources.displayMetrics.heightPixels).toUInt()
+                val width = (call.argument<Int>("width") ?: 1920).toUInt()
+                val height = (call.argument<Int>("height") ?: 1080).toUInt()
                 val scale = (call.argument<Double>("scale")?.toFloat() ?: resources.displayMetrics.density)
                 val deviceName = call.argument<String>("deviceName") ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
 
