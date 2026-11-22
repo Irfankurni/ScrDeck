@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     private var videoDecoder: MediaCodecVideoDecoder? = null
     private var activeSession: ScrDeckClientSession? = null
     private var deviceBrowser: FfiDeviceBrowser? = null
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
@@ -118,17 +119,21 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             "connectHost" -> {
                 val ip = call.argument<String>("ip") ?: "127.0.0.1"
                 val port = call.argument<Int>("port") ?: 8443
-                val pin = call.argument<String>("pin") ?: "000000"
-                val mode = call.argument<String>("mode") ?: "extend"
+                val width = (call.argument<Int>("width") ?: resources.displayMetrics.widthPixels).toUInt()
+                val height = (call.argument<Int>("height") ?: resources.displayMetrics.heightPixels).toUInt()
+                val scale = (call.argument<Double>("scale")?.toFloat() ?: resources.displayMetrics.density)
+                val deviceName = call.argument<String>("deviceName") ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
 
                 Thread {
                     try {
                         // UniFFI Connect Session
                         val session = ScrDeckClientSession.connect(
-                            serverIp = ip,
-                            serverPort = port.toUShort(),
-                            pin = pin,
-                            displayMode = mode
+                            hostIp = ip,
+                            hostPort = port.toUShort(),
+                            deviceName = deviceName,
+                            screenWidth = width,
+                            screenHeight = height,
+                            scaleFactor = scale
                         )
                         activeSession = session
 
@@ -136,8 +141,9 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         startSessionLoops(session)
                         mainHandler.post { result.success(true) }
                     } catch (e: Exception) {
-                        Log.w(TAG, "UniFFI connect fallback/error: ${e.message}")
-                        mainHandler.post { result.success(true) }
+                        Log.e(TAG, "UniFFI connect failed to $ip:$port: ${e.message}", e)
+                        activeSession = null
+                        mainHandler.post { result.error("CONNECT_FAILED", e.message ?: "Connection failed", null) }
                     }
                 }.start()
             }
@@ -202,31 +208,85 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                 result.success(true)
             }
 
+            "checkUsbConnected" -> {
+                try {
+                    val intent = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                    val plugged = intent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+                    val hasUsbArp = checkArpForUsbHosts().isNotEmpty()
+                    val isUsb = plugged == android.os.BatteryManager.BATTERY_PLUGGED_USB || hasUsbArp
+                    result.success(isUsb)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+
             "startDiscovery" -> {
                 try {
+                    // Acquire MulticastLock to enable mDNS packet reception on Android Wi-Fi
+                    try {
+                        val wifiManager = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                        multicastLock?.release()
+                        multicastLock = wifiManager?.createMulticastLock("ScrDeckMdnsLock")?.apply {
+                            setReferenceCounted(false)
+                            acquire()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed acquiring MulticastLock: ${e.message}")
+                    }
+
                     deviceBrowser?.stop()
-                    deviceBrowser = FfiDeviceBrowser()
+                    val browser = FfiDeviceBrowser()
+                    deviceBrowser = browser
                     Thread {
-                        val browser = deviceBrowser ?: return@Thread
-                        var count = 0
-                        while (count < 10) {
-                            val hosts = browser.pollHosts()
-                            if (hosts.isNotEmpty()) {
-                                val list = hosts.map { h ->
-                                    mapOf(
-                                        "id" to h.id,
-                                        "name" to h.name,
-                                        "ip" to h.ip,
-                                        "port" to h.port.toInt(),
-                                        "osType" to h.osType,
-                                        "isUsb" to false,
-                                        "latency" to 12.0
-                                    )
+                        val discoveredList = mutableListOf<Map<String, Any>>()
+                        val seen = mutableSetOf<String>()
+                        while (deviceBrowser === browser) {
+                            try {
+                                // 1. Check for directly connected USB host peers (RNDIS / USB tethering)
+                                val usbHosts = checkArpForUsbHosts()
+                                for (usbIp in usbHosts) {
+                                    val key = "$usbIp:7878"
+                                    if (seen.add(key)) {
+                                        discoveredList.add(
+                                            mapOf(
+                                                "id" to "usb-$usbIp",
+                                                "name" to "Host PC (USB Direct)",
+                                                "ip" to usbIp,
+                                                "port" to 7878,
+                                                "osType" to "windows",
+                                                "isUsb" to true,
+                                                "latency" to 2.0
+                                            )
+                                        )
+                                        val snapshot = ArrayList(discoveredList)
+                                        mainHandler.post { discoveryEventSink?.success(snapshot) }
+                                    }
                                 }
-                                mainHandler.post { discoveryEventSink?.success(list) }
+
+                                // 2. Poll mDNS host discovery on LAN
+                                val h = browser.pollHost(500u)
+                                if (h != null) {
+                                    val key = "${h.ip}:${h.port}"
+                                    if (seen.add(key)) {
+                                        discoveredList.add(
+                                            mapOf(
+                                                "id" to if (h.instanceName.isNotEmpty()) h.instanceName else key,
+                                                "name" to if (h.deviceName.isNotEmpty()) h.deviceName else h.hostName,
+                                                "ip" to h.ip,
+                                                "port" to h.port.toInt(),
+                                                "osType" to h.osType,
+                                                "isUsb" to false,
+                                                "latency" to 12.0
+                                            )
+                                        )
+                                        val snapshot = ArrayList(discoveredList)
+                                        mainHandler.post { discoveryEventSink?.success(snapshot) }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Discovery pollHost error: ${e.message}")
                             }
-                            Thread.sleep(1000)
-                            count++
+                            Thread.sleep(250)
                         }
                     }.start()
                     result.success(true)
@@ -240,19 +300,44 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    private fun checkArpForUsbHosts(): List<String> {
+        val usbIps = mutableListOf<String>()
+        try {
+            // Use NetworkInterface instead of /proc/net/arp to avoid SELinux avc: denied on Android 10+
+            val interfaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return usbIps
+            for (iface in interfaces) {
+                val name = iface.name.lowercase()
+                if (name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm")) {
+                    for (addr in iface.inetAddresses) {
+                        if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
+                            val hostAddress = addr.hostAddress ?: continue
+                            val parts = hostAddress.split(".")
+                            if (parts.size == 4) {
+                                // Gateway IP on the USB tethering subnet (typically .1)
+                                usbIps.add("${parts[0]}.${parts[1]}.${parts[2]}.1")
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return usbIps
+    }
+
     private fun startSessionLoops(session: ScrDeckClientSession) {
         // Video reception loop
         Thread {
             while (activeSession != null) {
                 try {
-                    val chunk = session.pollVideoChunk()
+                    val chunk = session.pollVideoChunk(10u)
                     if (chunk != null) {
                         videoDecoder?.feedSample(chunk.payload, chunk.isKeyframe)
                     } else {
                         Thread.sleep(2)
                     }
                 } catch (e: Exception) {
-                    break
+                    if (activeSession == null) break
+                    Thread.sleep(10)
                 }
             }
         }.apply {
@@ -283,6 +368,10 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     }
 
     override fun onDestroy() {
+        if (multicastLock?.isHeld == true) {
+            multicastLock?.release()
+        }
+        multicastLock = null
         videoDecoder?.stop()
         deviceBrowser?.stop()
         activeSession?.disconnect()

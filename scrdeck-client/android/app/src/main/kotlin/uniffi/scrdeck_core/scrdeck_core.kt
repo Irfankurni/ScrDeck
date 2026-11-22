@@ -989,7 +989,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_incoming_clipboard() != 63331.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 56620.toShort()) {
+    if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 49126.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_clipboard() != 55.toShort()) {
@@ -1713,7 +1713,7 @@ public interface ScrDeckClientSessionInterface {
     fun `pollIncomingClipboard`(): kotlin.String?
     
     /**
-     * Polls for the next incoming video chunk from the unreliable datagram channel
+     * Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
      */
     fun `pollVideoChunk`(`timeoutMs`: kotlin.UInt): FfiVideoChunk?
     
@@ -1892,7 +1892,7 @@ open class ScrDeckClientSession: Disposable, AutoCloseable, ScrDeckClientSession
 
     
     /**
-     * Polls for the next incoming video chunk from the unreliable datagram channel
+     * Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
      */
     @Throws(ScrDeckException::class)override fun `pollVideoChunk`(`timeoutMs`: kotlin.UInt): FfiVideoChunk? {
             return FfiConverterOptionalTypeFfiVideoChunk.lift(

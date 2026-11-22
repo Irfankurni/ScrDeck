@@ -1,12 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import '../services/hid_keymap.dart';
 import '../theme/scrdeck_theme.dart';
 
-/// Full-featured Hardware-Styled Virtual Keyboard Deck
-/// Includes Function row (Esc, Tab, F1-F12), latchable Modifier keys (Ctrl, Alt, Shift, Cmd/Win),
-/// navigation arrows, and Universal Clipboard quick actions.
+/// Full-featured Hardware-Styled Virtual Keyboard Deck.
+///
+/// Responsive layout: uses LayoutBuilder to scale key widths proportionally
+/// to available width, and Wrap for the modifier/nav row so it flows on small
+/// screens without overflowing.
+///
+/// Key mapping: all key labels are resolved to USB HID Usage IDs via [HidKeymap]
+/// before being forwarded to the native bridge. The callback [onKeyPress] carries
+/// the full modifier state so the caller can wire ctrl/alt/shift/meta correctly.
 class VirtualKeyboardDeck extends StatefulWidget {
-  final Function(String keyName) onKeyPress;
+  /// Called when a non-modifier key is tapped.
+  /// [key] is the display label; modifier booleans reflect the current latch state.
+  final Future<void> Function(
+    String keyName, {
+    bool ctrl,
+    bool alt,
+    bool shift,
+    bool meta,
+  }) onKeyPress;
   final VoidCallback onSendClipboard;
   final VoidCallback onPasteFromHost;
   final String lastClipboardSnippet;
@@ -34,89 +49,119 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
   void _handleKeyTap(String key) {
     HapticFeedback.lightImpact();
 
+    // Toggle modifier latches
     if (key == 'CTRL') {
       setState(() => isCtrlActive = !isCtrlActive);
+      return; // Modifiers are stateful — don't fire onKeyPress
     } else if (key == 'ALT') {
       setState(() => isAltActive = !isAltActive);
+      return;
     } else if (key == 'SHIFT') {
       setState(() => isShiftActive = !isShiftActive);
+      return;
     } else if (key == 'CMD/WIN') {
       setState(() => isCmdActive = !isCmdActive);
+      return;
     }
 
-    widget.onKeyPress(key);
+    // Fire key with current modifier state; auto-clear one-shot modifiers after use
+    widget.onKeyPress(
+      key,
+      ctrl: isCtrlActive,
+      alt: isAltActive,
+      shift: isShiftActive,
+      meta: isCmdActive,
+    );
+
+    // Auto-unlatch after use (single-shot behaviour like a real keyboard)
+    if (isCtrlActive || isAltActive || isShiftActive || isCmdActive) {
+      setState(() {
+        isCtrlActive = false;
+        isAltActive = false;
+        isShiftActive = false;
+        isCmdActive = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Scale factor: 420 dp = reference tablet width; clamp for phone portrait
+        final scale = (constraints.maxWidth / 420).clamp(0.60, 1.0);
+        return _buildLayout(scale);
+      },
+    );
+  }
+
+  Widget _buildLayout(double scale) {
     return Container(
       decoration: const BoxDecoration(
         color: ScrDeckTheme.bgCard,
         border: Border(top: BorderSide(color: ScrDeckTheme.borderHairline)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: (12 * scale).roundToDouble(),
+        vertical: (8 * scale).roundToDouble(),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           // Row 1: Universal Clipboard Bar
-          _buildClipboardBar(),
-          const SizedBox(height: 8),
+          _buildClipboardBar(scale),
+          SizedBox(height: (8 * scale).roundToDouble()),
 
-          // Row 2: Function Keys (Esc, Tab, F1 - F12)
+          // Row 2: Function Keys (Esc, Tab, F1–F12) — horizontally scrollable
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _buildKeycap('ESC', width: 50, color: ScrDeckTheme.amber),
-                _buildKeycap('TAB', width: 50),
-                const SizedBox(width: 8),
+                _buildKeycap('ESC', scale: scale, baseWidth: 50, color: ScrDeckTheme.amber),
+                _buildKeycap('TAB', scale: scale, baseWidth: 50),
+                SizedBox(width: (8 * scale).roundToDouble()),
                 for (int i = 1; i <= 12; i++) ...[
-                  _buildKeycap('F$i', width: 44),
-                  if (i % 4 == 0 && i != 12) const SizedBox(width: 6),
+                  _buildKeycap('F$i', scale: scale, baseWidth: 44),
+                  if (i % 4 == 0 && i != 12) SizedBox(width: (6 * scale).roundToDouble()),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 6),
+          SizedBox(height: (6 * scale).roundToDouble()),
 
-          // Row 3: Modifiers & Navigation Keys
-          Row(
-            children: [
-              _buildModifierKey('CTRL', isCtrlActive),
-              const SizedBox(width: 4),
-              _buildModifierKey('ALT', isAltActive),
-              const SizedBox(width: 4),
-              _buildModifierKey('SHIFT', isShiftActive),
-              const SizedBox(width: 4),
-              _buildModifierKey('CMD/WIN', isCmdActive),
-              const SizedBox(width: 4),
-
-              // Spacebar
-              Expanded(
-                child: _buildKeycap('SPACE', isFullWidth: true),
-              ),
-              const SizedBox(width: 4),
-
-              // Arrow Keys & Actions
-              _buildKeycap('←', width: 42),
-              const SizedBox(width: 4),
-              _buildKeycap('↑', width: 42),
-              const SizedBox(width: 4),
-              _buildKeycap('↓', width: 42),
-              const SizedBox(width: 4),
-              _buildKeycap('→', width: 42),
-              const SizedBox(width: 4),
-              _buildKeycap('BKSP', width: 56, color: ScrDeckTheme.rose),
-              const SizedBox(width: 4),
-              _buildKeycap('ENTER', width: 64, color: ScrDeckTheme.emerald),
-            ],
-          ),
+          // Row 3: Modifiers, Spacebar, Arrow keys — Wrap for small screens
+          _buildModifierNavRow(scale),
         ],
       ),
     );
   }
 
-  Widget _buildClipboardBar() {
+  /// Modifier + spacebar + nav keys row using Wrap to avoid overflow on phones.
+  Widget _buildModifierNavRow(double scale) {
+    return Wrap(
+      spacing: (4 * scale).roundToDouble(),
+      runSpacing: (4 * scale).roundToDouble(),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _buildModifierKey('CTRL', isCtrlActive, scale),
+        _buildModifierKey('ALT', isAltActive, scale),
+        _buildModifierKey('SHIFT', isShiftActive, scale),
+        _buildModifierKey('CMD/WIN', isCmdActive, scale),
+
+        // Spacebar — expands in a Row only if space allows; use fixed width in Wrap
+        _buildKeycap('SPACE', scale: scale, baseWidth: 120),
+
+        _buildKeycap('←', scale: scale, baseWidth: 40),
+        _buildKeycap('↑', scale: scale, baseWidth: 40),
+        _buildKeycap('↓', scale: scale, baseWidth: 40),
+        _buildKeycap('→', scale: scale, baseWidth: 40),
+        _buildKeycap('BKSP', scale: scale, baseWidth: 54, color: ScrDeckTheme.rose),
+        _buildKeycap('ENTER', scale: scale, baseWidth: 62, color: ScrDeckTheme.emerald),
+      ],
+    );
+  }
+
+  Widget _buildClipboardBar(double scale) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -135,7 +180,7 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
               border: Border.all(color: ScrDeckTheme.indigo.withValues(alpha: 0.3)),
             ),
             child: Text(
-              'UNIVERSAL CLIPBOARD',
+              scale < 0.80 ? 'CLIP' : 'UNIVERSAL CLIPBOARD',
               style: ScrDeckTheme.monoStyle(
                 fontSize: 9,
                 fontWeight: FontWeight.w700,
@@ -148,7 +193,7 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
           // Snippet preview
           Expanded(
             child: Text(
-              isPrivacyMuted ? '● [PRIVACY MUTED — SYNC PAUSED]' : widget.lastClipboardSnippet,
+              isPrivacyMuted ? '● [PRIVACY MUTED]' : widget.lastClipboardSnippet,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: ScrDeckTheme.monoStyle(
@@ -159,20 +204,9 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
           ),
           const SizedBox(width: 8),
 
-          // Quick Action 1: Send Local Clipboard
-          _buildActionButton(
-            label: 'SEND',
-            icon: Icons.arrow_upward,
-            onTap: widget.onSendClipboard,
-          ),
+          _buildActionButton(label: 'SEND', icon: Icons.arrow_upward, onTap: widget.onSendClipboard),
           const SizedBox(width: 6),
-
-          // Quick Action 2: Paste from Host
-          _buildActionButton(
-            label: 'PASTE',
-            icon: Icons.arrow_downward,
-            onTap: widget.onPasteFromHost,
-          ),
+          _buildActionButton(label: 'PASTE', icon: Icons.arrow_downward, onTap: widget.onPasteFromHost),
           const SizedBox(width: 6),
 
           // Privacy Mute Toggle
@@ -240,14 +274,17 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
     );
   }
 
-  Widget _buildModifierKey(String label, bool isActive) {
+  Widget _buildModifierKey(String label, bool isActive, double scale) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: () => _handleKeyTap(label),
         borderRadius: BorderRadius.circular(6),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: (8 * scale).roundToDouble(),
+            vertical: (9 * scale).roundToDouble(),
+          ),
           decoration: BoxDecoration(
             color: isActive ? ScrDeckTheme.amber.withValues(alpha: 0.2) : ScrDeckTheme.bgCardSub,
             borderRadius: BorderRadius.circular(6),
@@ -269,9 +306,10 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
               ),
               const SizedBox(width: 5),
               Text(
-                label,
+                // Abbreviate on tiny screens
+                scale < 0.75 ? _abbreviateModifier(label) : label,
                 style: ScrDeckTheme.monoStyle(
-                  fontSize: 11,
+                  fontSize: (11 * scale).clamp(9.0, 11.0),
                   fontWeight: FontWeight.w700,
                   color: isActive ? ScrDeckTheme.amber : ScrDeckTheme.textPrimary,
                 ),
@@ -283,20 +321,30 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
     );
   }
 
+  String _abbreviateModifier(String label) {
+    switch (label) {
+      case 'CTRL': return 'CTL';
+      case 'SHIFT': return 'SHF';
+      case 'CMD/WIN': return 'CMD';
+      default: return label;
+    }
+  }
+
   Widget _buildKeycap(
     String label, {
-    double width = 44,
+    required double scale,
+    double baseWidth = 44,
     Color? color,
-    bool isFullWidth = false,
   }) {
+    final w = (baseWidth * scale).roundToDouble();
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: () => _handleKeyTap(label),
         borderRadius: BorderRadius.circular(6),
         child: Container(
-          width: isFullWidth ? null : width,
-          height: 38,
+          width: w,
+          height: (38 * scale).clamp(30.0, 38.0),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: ScrDeckTheme.bgCardSub,
@@ -306,7 +354,7 @@ class _VirtualKeyboardDeckState extends State<VirtualKeyboardDeck> {
           child: Text(
             label,
             style: ScrDeckTheme.monoStyle(
-              fontSize: 11,
+              fontSize: (11 * scale).clamp(9.0, 11.0),
               fontWeight: FontWeight.w700,
               color: color ?? ScrDeckTheme.textPrimary,
             ),

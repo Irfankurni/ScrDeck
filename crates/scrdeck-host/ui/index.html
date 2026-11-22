@@ -43,7 +43,7 @@
         <div class="hw-card device-card">
           <div class="card-meta">
             <span class="meta-label">CONNECTED CLIENT</span>
-            <span class="hw-badge hw-badge-usb" id="connTypeBadge">USB 3.2 • 0-LAG</span>
+            <span class="hw-badge hw-badge-wifi inactive" id="connTypeBadge">STANDBY</span>
           </div>
           <div class="device-row">
             <div class="device-icon-box">
@@ -53,8 +53,8 @@
               </svg>
             </div>
             <div class="device-info">
-              <div class="device-title" id="clientName">iPad Pro 11" (M2)</div>
-              <div class="device-sub" id="clientSub">iPadOS 17.5 • Screen Extender Active</div>
+              <div class="device-title" id="clientName">NO CLIENT CONNECTED</div>
+              <div class="device-sub" id="clientSub">Waiting for pairing / connection...</div>
             </div>
           </div>
         </div>
@@ -125,9 +125,8 @@
           </div>
           <div class="peer-list" id="peerList">
             <div class="peer-item">
-              <span class="peer-dot"></span>
-              <span class="peer-name">Galaxy Tab S9 (192.168.1.88)</span>
-              <span class="peer-badge">READY</span>
+              <span class="peer-dot" style="background:var(--border-active);"></span>
+              <span class="peer-name" style="color:var(--text-muted);">No LAN peers detected. Click SCAN to discover.</span>
             </div>
           </div>
         </div>

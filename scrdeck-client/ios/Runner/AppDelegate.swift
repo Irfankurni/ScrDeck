@@ -93,20 +93,25 @@ import UIKit
         case "connectHost":
             guard let args = call.arguments as? [String: Any],
                   let ip = args["ip"] as? String,
-                  let port = args["port"] as? Int,
-                  let pin = args["pin"] as? String,
-                  let mode = args["mode"] as? String else {
+                  let port = args["port"] as? Int else {
                 result(false)
                 return
             }
 
+            let deviceName = (args["deviceName"] as? String) ?? UIDevice.current.name
+            let width = UInt32(args["width"] as? Int ?? Int(UIScreen.main.nativeBounds.width))
+            let height = UInt32(args["height"] as? Int ?? Int(UIScreen.main.nativeBounds.height))
+            let scale = Float(args["scale"] as? Double ?? Double(UIScreen.main.scale))
+
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 do {
                     let session = try ScrDeckClientSession.connect(
-                        serverIp: ip,
-                        serverPort: UInt16(port),
-                        pin: pin,
-                        displayMode: mode
+                        hostIp: ip,
+                        hostPort: UInt16(port),
+                        deviceName: deviceName,
+                        screenWidth: width,
+                        screenHeight: height,
+                        scaleFactor: scale
                     )
                     self?.activeSession = session
                     self?.startSessionLoops(session: session)
@@ -173,28 +178,35 @@ import UIKit
 
         case "startDiscovery":
             deviceBrowser?.stop()
-            deviceBrowser = FfiDeviceBrowser()
+            guard let browser = try? FfiDeviceBrowser() else {
+                result(true)
+                return
+            }
+            deviceBrowser = browser
             DispatchQueue.global(qos: .background).async { [weak self] in
-                guard let browser = self?.deviceBrowser else { return }
-                for _ in 0..<10 {
-                    let hosts = browser.pollHosts()
-                    if !hosts.isEmpty {
-                        let list = hosts.map { h in
-                            [
-                                "id": h.id,
-                                "name": h.name,
+                var discoveredList: [[String: Any]] = []
+                var seen = Set<String>()
+                for _ in 0..<20 {
+                    guard self?.deviceBrowser === browser else { break }
+                    if let h = try? browser.pollHost(timeoutMs: 500) {
+                        let key = "\(h.ip):\(h.port)"
+                        if seen.insert(key).inserted {
+                            discoveredList.append([
+                                "id": h.instanceName.isEmpty ? key : h.instanceName,
+                                "name": h.deviceName.isEmpty ? h.hostName : h.deviceName,
                                 "ip": h.ip,
                                 "port": Int(h.port),
                                 "osType": h.osType,
                                 "isUsb": false,
                                 "latency": 12.0
-                            ]
-                        }
-                        DispatchQueue.main.async {
-                            self?.discoveryEventSink?(list)
+                            ])
+                            let snapshot = discoveredList
+                            DispatchQueue.main.async {
+                                self?.discoveryEventSink?(snapshot)
+                            }
                         }
                     }
-                    Thread.sleep(forTimeInterval: 1.0)
+                    Thread.sleep(forTimeInterval: 0.5)
                 }
             }
             result(true)
@@ -208,7 +220,7 @@ import UIKit
         // Video reception loop
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             while self?.activeSession != nil {
-                if let chunk = try? session.pollVideoChunk() {
+                if let chunk = try? session.pollVideoChunk(timeoutMs: 5) {
                     self?.videoDecoder?.feedSample(data: chunk.payload, isKeyframe: chunk.isKeyframe)
                 } else {
                     Thread.sleep(forTimeInterval: 0.002)

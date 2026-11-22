@@ -1,6 +1,6 @@
 # ScrDeck Engineering Rules
 
-1. **Source of Truth**: Selalu rujuk `@docs/PRD_ScrDeck.md` sebelum merancang struktur modul atau fitur baru.
+1. **Source of Truth**: Selalu rujuk `@docs/prd_tech_stack_scrdeck.md` sebelum merancang struktur modul atau fitur baru.
 2. **Strict Lightweight Policy**: DILARANG menggunakan Electron, Chromium bundle, atau runtime berat di sisi desktop. Target RAM host saat idle < 60 MB.
 3. **Core Architecture**:
    - `scrdeck-core`: 100% Rust (networking QUIC via `quinn`, mDNS via `mdns-sd`, binary serialization via `bincode`/`rkyv`, UniFFI bindings untuk mobile).

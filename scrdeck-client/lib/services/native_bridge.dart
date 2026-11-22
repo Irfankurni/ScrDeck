@@ -16,6 +16,7 @@ class NativeBridge {
 
   int? _activeTextureId;
   int? get activeTextureId => _activeTextureId;
+  bool get hasValidTexture => _activeTextureId != null && _activeTextureId! >= 0;
 
   Stream<ClientTelemetry>? _telemetryStream;
   Stream<String>? _clipboardStream;
@@ -32,12 +33,11 @@ class NativeBridge {
       _activeTextureId = textureId;
       return textureId;
     } on PlatformException {
-      // Fallback for desktop / development preview simulator
-      _activeTextureId = 0;
-      return 0;
+      _activeTextureId = -1;
+      return -1;
     } on MissingPluginException {
-      _activeTextureId = 0;
-      return 0;
+      _activeTextureId = -1;
+      return -1;
     }
   }
 
@@ -59,6 +59,16 @@ class NativeBridge {
     } on MissingPluginException {
       return true; // Mock success in test/web environments
     } catch (e) {
+      return false;
+    }
+  }
+
+  /// Checks if the device is physically connected to a Host via USB cable
+  Future<bool> checkUsbConnected() async {
+    try {
+      final bool? isConnected = await _bridgeChannel.invokeMethod('checkUsbConnected');
+      return isConnected ?? false;
+    } catch (_) {
       return false;
     }
   }

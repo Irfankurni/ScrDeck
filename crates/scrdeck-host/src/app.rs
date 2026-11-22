@@ -78,12 +78,15 @@ pub async fn update_settings_cmd(
 pub async fn scan_discovered_devices_cmd() -> std::result::Result<Vec<DiscoveredDeviceDto>, String> {
     let browser = DeviceBrowser::start().map_err(|e| e.to_string())?;
 
-    // Quick scan for active devices on LAN (up to 350ms)
-    let mut devices = Vec::new();
+    // Scan for active devices on LAN (up to 1200ms) with deduplication
+    let mut devices: Vec<DiscoveredDeviceDto> = Vec::new();
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(350) {
-        if let Ok(Some(dev)) = browser.recv_timeout(Duration::from_millis(50)) {
-            devices.push(DiscoveredDeviceDto::from(dev));
+    while start.elapsed() < Duration::from_millis(1200) {
+        if let Ok(Some(dev)) = browser.recv_timeout(Duration::from_millis(100)) {
+            let dto = DiscoveredDeviceDto::from(dev);
+            if !devices.iter().any(|d| d.instance_name == dto.instance_name || (d.addresses == dto.addresses && d.port == dto.port)) {
+                devices.push(dto);
+            }
         }
     }
     let _ = browser.stop();
