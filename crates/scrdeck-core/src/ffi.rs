@@ -2,8 +2,8 @@ use crate::clipboard::compute_clipboard_hash;
 use crate::discovery::{DeviceBrowser, DiscoveredHost};
 use crate::error::Error as CoreError;
 use crate::protocol::{
-    ButtonState, ClipboardPacket, DeviceRole, FrameType, HandshakeRequest, InputPacket, KeyModifiers,
-    MouseButton, VideoCodec, VideoFrameAssembler, PROTOCOL_VERSION,
+    ButtonState, ClipboardPacket, DeviceRole, DisplayMode, FrameType, HandshakeRequest,
+    InputPacket, KeyModifiers, MouseButton, VideoCodec, VideoFrameAssembler, PROTOCOL_VERSION,
 };
 use crate::transport::{DualChannelConnection, QuicClient};
 use std::collections::VecDeque;
@@ -188,6 +188,23 @@ impl From<FfiButtonState> for ButtonState {
     }
 }
 
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiDisplayMode {
+    Extend,
+    Mirror,
+    InputOnly,
+}
+
+impl From<FfiDisplayMode> for DisplayMode {
+    fn from(m: FfiDisplayMode) -> Self {
+        match m {
+            FfiDisplayMode::Extend => DisplayMode::Extend,
+            FfiDisplayMode::Mirror => DisplayMode::Mirror,
+            FfiDisplayMode::InputOnly => DisplayMode::InputOnly,
+        }
+    }
+}
+
 /// Video Chunk for Hardware Decoder (MediaCodec / VideoToolbox)
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiVideoChunk {
@@ -225,6 +242,7 @@ impl ScrDeckClientSession {
         screen_width: u32,
         screen_height: u32,
         scale_factor: f32,
+        display_mode: FfiDisplayMode,
     ) -> Result<Arc<Self>, ScrDeckError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -265,6 +283,7 @@ impl ScrDeckClientSession {
                 screen_width,
                 screen_height,
                 scale_factor,
+                display_mode: display_mode.into(),
             };
             DualChannelConnection::send_handshake_request(&mut hs_send, &req).await?;
             let res = DualChannelConnection::recv_handshake_response(&mut hs_recv).await?;
@@ -398,6 +417,22 @@ impl ScrDeckClientSession {
             state: state.into(),
             modifiers: modifiers.into(),
         };
+        let input_send = Arc::clone(&self.input_send);
+
+        self.runtime.block_on(async {
+            let mut stream = input_send.lock().await;
+            DualChannelConnection::send_input(&mut *stream, &packet).await?;
+            Ok(())
+        })
+    }
+
+    /// Switches active display pipeline mode on the connected host
+    pub fn set_display_mode(&self, mode: FfiDisplayMode) -> Result<(), ScrDeckError> {
+        if self.is_closed.load(Ordering::Relaxed) {
+            return Err(ScrDeckError::SessionClosed);
+        }
+
+        let packet = InputPacket::SetDisplayMode(mode.into());
         let input_send = Arc::clone(&self.input_send);
 
         self.runtime.block_on(async {

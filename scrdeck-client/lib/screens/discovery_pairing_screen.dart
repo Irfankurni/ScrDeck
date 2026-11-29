@@ -135,7 +135,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
   void _showManualConnectDialog() {
     final defaultIp = discoveredHosts.isNotEmpty
         ? "${discoveredHosts.first.ip}:${discoveredHosts.first.port}"
-        : (isUsbConnected ? "10.29.188.28:7878" : "192.168.100.6:7878");
+        : (isUsbConnected ? "127.0.0.1:7879" : "192.168.1.100:7878");
     final ipController = TextEditingController(text: defaultIp);
     final pinController = TextEditingController(text: '849201');
 
@@ -387,8 +387,8 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
                 ),
                 Text(
                   isUsbConnected
-                      ? 'Charging active • Glass-to-glass latency < 15ms'
-                      : 'Connect USB-C / Lightning cable for zero-latency streaming',
+                      ? 'USB tunnel ready • Glass-to-glass latency < 15ms'
+                      : 'Plug USB cable (USB Debugging or USB Tethering) for 0-lag',
                   style: TextStyle(
                     fontSize: 11,
                     color: isUsbConnected ? ScrDeckTheme.textSecondary : ScrDeckTheme.textDim,

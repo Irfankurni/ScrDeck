@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ScrDeck
+GenericName=Second Display & Input Host
+Comment=Low-latency external display, precision trackpad, and clipboard companion host
+Exec=scrdeck
+Icon=scrdeck
+Terminal=false
+Categories=Utility;
+Keywords=display;screen;monitor;trackpad;tablet;remote;
+StartupWMClass=ScrDeck
+StartupNotify=true

@@ -81,6 +81,24 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  /// Switches active display pipeline mode on the connected host
+  Future<void> setDisplayMode(DisplayMode mode) async {
+    try {
+      await _bridgeChannel.invokeMethod('setDisplayMode', {
+        'mode': mode.name,
+      });
+    } catch (_) {}
+  }
+
+  /// Keeps the mobile device screen awake while showing an active display stream
+  Future<void> setKeepScreenOn(bool enabled) async {
+    try {
+      await _bridgeChannel.invokeMethod('setKeepScreenOn', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
   /// Injects relative cursor movement into host via reliable stream
   Future<void> sendCursorDelta(double dx, double dy) async {
     try {

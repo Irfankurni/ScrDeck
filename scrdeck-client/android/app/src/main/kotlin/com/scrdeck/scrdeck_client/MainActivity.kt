@@ -3,12 +3,22 @@ package com.scrdeck.scrdeck_client
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.WindowManager
 import androidx.annotation.NonNull
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.DataInputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.scrdeck_core.*
 
 /**
@@ -23,6 +33,9 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         private const val TELEMETRY_CHANNEL = "com.scrdeck/telemetry"
         private const val CLIPBOARD_CHANNEL = "com.scrdeck/clipboard"
         private const val DISCOVERY_CHANNEL = "com.scrdeck/discovery"
+        private const val ADB_TUNNEL_HOST = "127.0.0.1"
+        private const val ADB_TUNNEL_PORT = 7879
+        private const val MAX_TUNNEL_PACKET_BYTES = 65_507
     }
 
     private var methodChannel: MethodChannel? = null
@@ -35,6 +48,9 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     private var deviceBrowser: FfiDeviceBrowser? = null
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val usbBridgeRunning = AtomicBoolean(false)
+    private var usbBridgeTcp: Socket? = null
+    private var usbBridgeUdp: DatagramSocket? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -123,41 +139,74 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                 val height = (call.argument<Int>("height") ?: 1080).toUInt()
                 val scale = (call.argument<Double>("scale")?.toFloat() ?: resources.displayMetrics.density)
                 val deviceName = call.argument<String>("deviceName") ?: "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+                val modeStr = call.argument<String>("mode") ?: "extend"
+                val displayMode = parseDisplayMode(modeStr)
 
                 Thread {
                     try {
+                        stopUsbBridge()
+                        var connectPort = port
+
+                        // When connecting via ADB USB tunnel (127.0.0.1:7879), bridge local QUIC UDP
+                        // through the adb-reversed TCP socket so libscrdeck_core works over plain USB.
+                        if (ip == ADB_TUNNEL_HOST && port == ADB_TUNNEL_PORT) {
+                            connectPort = startUsbBridge(ip, port)
+                            Log.i(TAG, "Started ADB USB UDP<->TCP bridge on 127.0.0.1:$connectPort -> $ip:$port")
+                        }
+
                         // UniFFI Connect Session
                         val session = ScrDeckClientSession.connect(
                             hostIp = ip,
-                            hostPort = port.toUShort(),
+                            hostPort = connectPort.toUShort(),
                             deviceName = deviceName,
                             screenWidth = width,
                             screenHeight = height,
-                            scaleFactor = scale
+                            scaleFactor = scale,
+                            displayMode = displayMode
                         )
                         activeSession = session
 
-                        // Start receiving video chunks and incoming clipboard
-                        startSessionLoops(session)
+                        // Start receiving video chunks (skipped in Input-Only) and incoming clipboard
+                        startSessionLoops(session, enableVideo = displayMode != FfiDisplayMode.INPUT_ONLY)
                         mainHandler.post { result.success(true) }
                     } catch (e: Exception) {
                         Log.e(TAG, "UniFFI connect failed to $ip:$port: ${e.message}", e)
+                        stopUsbBridge()
                         activeSession = null
                         mainHandler.post { result.error("CONNECT_FAILED", e.message ?: "Connection failed", null) }
                     }
                 }.start()
             }
 
+            "setDisplayMode" -> {
+                val modeStr = call.argument<String>("mode") ?: "extend"
+                val displayMode = parseDisplayMode(modeStr)
+                try {
+                    activeSession?.setDisplayMode(displayMode)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+
             "disconnect" -> {
                 try {
+                    applyKeepScreenOn(false)
                     activeSession?.disconnect()
                     activeSession = null
+                    stopUsbBridge()
                     videoDecoder?.stop()
                     videoDecoder = null
                     result.success(true)
                 } catch (e: Exception) {
                     result.success(true)
                 }
+            }
+
+            "setKeepScreenOn" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                applyKeepScreenOn(enabled)
+                result.success(true)
             }
 
             "sendCursorDelta" -> {
@@ -209,15 +258,14 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             }
 
             "checkUsbConnected" -> {
-                try {
-                    val intent = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-                    val plugged = intent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, -1) ?: -1
-                    val hasUsbArp = checkArpForUsbHosts().isNotEmpty()
-                    val isUsb = plugged == android.os.BatteryManager.BATTERY_PLUGGED_USB || hasUsbArp
-                    result.success(isUsb)
-                } catch (e: Exception) {
-                    result.success(false)
-                }
+                Thread {
+                    val isUsb = try {
+                        isAdbTunnelReachable() || checkArpForUsbHosts().isNotEmpty()
+                    } catch (_: Exception) {
+                        false
+                    }
+                    mainHandler.post { result.success(isUsb) }
+                }.start()
             }
 
             "startDiscovery" -> {
@@ -242,6 +290,27 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         val seen = mutableSetOf<String>()
                         while (deviceBrowser === browser) {
                             try {
+                                // 0. Check for ADB USB tunnel (`adb reverse tcp:7879 tcp:7879`)
+                                if (isAdbTunnelReachable()) {
+                                    val key = "$ADB_TUNNEL_HOST:$ADB_TUNNEL_PORT"
+                                    if (seen.add(key)) {
+                                        discoveredList.add(
+                                            0,
+                                            mapOf(
+                                                "id" to "usb-adb",
+                                                "name" to "Host PC (USB • ADB)",
+                                                "ip" to ADB_TUNNEL_HOST,
+                                                "port" to ADB_TUNNEL_PORT,
+                                                "osType" to "USB Tunnel",
+                                                "isUsb" to true,
+                                                "latency" to 1.5
+                                            )
+                                        )
+                                        val snapshot = ArrayList(discoveredList)
+                                        mainHandler.post { discoveryEventSink?.success(snapshot) }
+                                    }
+                                }
+
                                 // 1. Check for directly connected USB host peers (RNDIS / USB tethering)
                                 val usbHosts = checkArpForUsbHosts()
                                 for (usbIp in usbHosts) {
@@ -313,8 +382,11 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                             val hostAddress = addr.hostAddress ?: continue
                             val parts = hostAddress.split(".")
                             if (parts.size == 4) {
-                                // Gateway IP on the USB tethering subnet (typically .1)
-                                usbIps.add("${parts[0]}.${parts[1]}.${parts[2]}.1")
+                                // Gateway IP on the USB tethering subnet (skip if device itself owns .1)
+                                val candidate = "${parts[0]}.${parts[1]}.${parts[2]}.1"
+                                if (candidate != hostAddress) {
+                                    usbIps.add(candidate)
+                                }
                             }
                         }
                     }
@@ -324,26 +396,135 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         return usbIps
     }
 
-    private fun startSessionLoops(session: ScrDeckClientSession) {
-        // Video reception loop
+    private fun isAdbTunnelReachable(): Boolean {
+        return try {
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(ADB_TUNNEL_HOST, ADB_TUNNEL_PORT), 150)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun startUsbBridge(tcpHost: String, tcpPort: Int): Int {
+        val tcpSocket = Socket().apply {
+            tcpNoDelay = true
+            connect(InetSocketAddress(tcpHost, tcpPort), 1000)
+        }
+        val udpSocket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val localUdpPort = udpSocket.localPort
+
+        usbBridgeTcp = tcpSocket
+        usbBridgeUdp = udpSocket
+        usbBridgeRunning.set(true)
+
+        val clientUdpAddr = AtomicReference<SocketAddress?>(null)
+
+        // Local QUIC UDP -> Host TCP relay
         Thread {
-            while (activeSession != null) {
-                try {
-                    val chunk = session.pollVideoChunk(10u)
-                    if (chunk != null) {
-                        videoDecoder?.feedSample(chunk.payload, chunk.isKeyframe)
-                    } else {
-                        Thread.sleep(2)
+            val recvBuf = ByteArray(MAX_TUNNEL_PACKET_BYTES)
+            val frameBuf = ByteArray(2 + MAX_TUNNEL_PACKET_BYTES)
+            val pkt = DatagramPacket(recvBuf, recvBuf.size)
+            val out = tcpSocket.getOutputStream()
+            try {
+                while (usbBridgeRunning.get() && usbBridgeTcp === tcpSocket) {
+                    udpSocket.receive(pkt)
+                    clientUdpAddr.compareAndSet(null, pkt.socketAddress)
+                    val len = pkt.length
+                    if (len in 1..MAX_TUNNEL_PACKET_BYTES) {
+                        frameBuf[0] = ((len ushr 8) and 0xFF).toByte()
+                        frameBuf[1] = (len and 0xFF).toByte()
+                        System.arraycopy(recvBuf, 0, frameBuf, 2, len)
+                        out.write(frameBuf, 0, 2 + len)
+                        out.flush()
                     }
-                } catch (e: Exception) {
-                    if (activeSession == null) break
-                    Thread.sleep(10)
                 }
+            } catch (_: Exception) {
+            } finally {
+                try { tcpSocket.close() } catch (_: Exception) {}
+                try { udpSocket.close() } catch (_: Exception) {}
             }
         }.apply {
-            name = "ScrDeck-VideoReceiveLoop"
+            name = "ScrDeck-UsbUdpToTcp"
             isDaemon = true
             start()
+        }
+
+        // Host TCP relay -> Local QUIC UDP
+        Thread {
+            val inp = DataInputStream(tcpSocket.getInputStream())
+            val buf = ByteArray(MAX_TUNNEL_PACKET_BYTES)
+            try {
+                while (usbBridgeRunning.get() && usbBridgeTcp === tcpSocket) {
+                    val len = inp.readUnsignedShort()
+                    if (len !in 1..MAX_TUNNEL_PACKET_BYTES) break
+                    inp.readFully(buf, 0, len)
+                    val target = clientUdpAddr.get()
+                    if (target != null) {
+                        udpSocket.send(DatagramPacket(buf, len, target))
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { tcpSocket.close() } catch (_: Exception) {}
+                try { udpSocket.close() } catch (_: Exception) {}
+            }
+        }.apply {
+            name = "ScrDeck-UsbTcpToUdp"
+            isDaemon = true
+            start()
+        }
+
+        return localUdpPort
+    }
+
+    private fun stopUsbBridge() {
+        usbBridgeRunning.set(false)
+        try {
+            usbBridgeTcp?.close()
+        } catch (_: Exception) {}
+        try {
+            usbBridgeUdp?.close()
+        } catch (_: Exception) {}
+        usbBridgeTcp = null
+        usbBridgeUdp = null
+    }
+
+    private fun parseDisplayMode(mode: String): FfiDisplayMode {
+        return when (mode) {
+            "mirror" -> FfiDisplayMode.MIRROR
+            "inputOnly", "input_only", "input" -> FfiDisplayMode.INPUT_ONLY
+            else -> FfiDisplayMode.EXTEND
+        }
+    }
+
+    private fun startSessionLoops(session: ScrDeckClientSession, enableVideo: Boolean = true) {
+        // Video reception loop: skipped completely in Input-Only mode to save battery & CPU.
+        if (enableVideo) {
+            Thread {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                } catch (_: Exception) {}
+
+                while (activeSession === session) {
+                    try {
+                        val chunk = session.pollVideoChunk(16u)
+                        if (chunk != null) {
+                            videoDecoder?.feedSample(chunk.payload, chunk.isKeyframe)
+                        }
+                    } catch (e: ScrDeckException.SessionClosed) {
+                        break
+                    } catch (e: Exception) {
+                        if (activeSession !== session) break
+                        Thread.sleep(10)
+                    }
+                }
+            }.apply {
+                name = "ScrDeck-VideoReceiveLoop"
+                isDaemon = true
+                start()
+            }
         }
 
         // Incoming clipboard loop
@@ -367,7 +548,18 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        mainHandler.post {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
     override fun onDestroy() {
+        applyKeepScreenOn(false)
         if (multicastLock?.isHeld == true) {
             multicastLock?.release()
         }
@@ -375,6 +567,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         videoDecoder?.stop()
         deviceBrowser?.stop()
         activeSession?.disconnect()
+        stopUsbBridge()
         super.onDestroy()
     }
 }

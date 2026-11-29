@@ -44,6 +44,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    NativeBridge.instance.setKeepScreenOn(true);
 
     telemetry = ClientTelemetry(
       fps: 60.0,
@@ -128,6 +129,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
     telemetryTimer?.cancel();
     _telemetrySub?.cancel();
     _clipboardSub?.cancel();
+    NativeBridge.instance.setKeepScreenOn(false);
     NativeBridge.instance.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();

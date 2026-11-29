@@ -1,7 +1,7 @@
 use scrdeck_core::protocol::{
-    deserialize_packet, serialize_packet, ButtonState, ClipboardPacket, DeviceRole, FrameType,
-    HandshakeRequest, HandshakeResponse, InputPacket, KeyModifiers, MouseButton, SwipeDirection,
-    TouchPhase, TouchpadGesture, VideoChunkPacket, VideoCodec, VideoFrameAssembler,
+    deserialize_packet, serialize_packet, ButtonState, ClipboardPacket, DeviceRole, DisplayMode,
+    FrameType, HandshakeRequest, HandshakeResponse, InputPacket, KeyModifiers, MouseButton,
+    SwipeDirection, TouchPhase, TouchpadGesture, VideoChunkPacket, VideoCodec, VideoFrameAssembler,
     PROTOCOL_VERSION,
 };
 
@@ -116,6 +116,8 @@ fn test_input_packet_serialization() {
             fingers: 3,
             direction: SwipeDirection::Up,
         }),
+        InputPacket::SetDisplayMode(DisplayMode::Mirror),
+        InputPacket::SetDisplayMode(DisplayMode::InputOnly),
     ];
 
     for packet in packets {
@@ -176,6 +178,7 @@ fn test_handshake_serialization() {
         screen_width: 2732,
         screen_height: 2048,
         scale_factor: 2.0,
+        display_mode: DisplayMode::Extend,
     };
 
     let encoded_req = serialize_packet(&req).expect("HandshakeRequest serialization failed");

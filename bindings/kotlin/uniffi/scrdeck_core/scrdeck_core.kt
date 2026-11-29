@@ -748,6 +748,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -781,7 +783,7 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_scrdeck_core_fn_free_scrdeckclientsession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    fun uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(`hostIp`: RustBuffer.ByValue,`hostPort`: Short,`deviceName`: RustBuffer.ByValue,`screenWidth`: Int,`screenHeight`: Int,`scaleFactor`: Float,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(`hostIp`: RustBuffer.ByValue,`hostPort`: Short,`deviceName`: RustBuffer.ByValue,`screenWidth`: Int,`screenHeight`: Int,`scaleFactor`: Float,`displayMode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -802,6 +804,8 @@ internal interface UniffiLib : Library {
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_mouse_button(`ptr`: Pointer,`button`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(`ptr`: Pointer,`dx`: Float,`dy`: Float,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(`ptr`: Pointer,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_privacy_muted(`ptr`: Pointer,`muted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -945,6 +949,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_scroll(
     ): Short
+    fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_display_mode(
+    ): Short
     fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_privacy_muted(
     ): Short
     fun uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new(
@@ -1007,13 +1013,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_scroll() != 34580.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_display_mode() != 26641.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_privacy_muted() != 59871.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 60507.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 8796.toShort()) {
+    if (lib.uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 52117.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1743,6 +1752,11 @@ public interface ScrDeckClientSessionInterface {
     fun `sendScroll`(`dx`: kotlin.Float, `dy`: kotlin.Float)
     
     /**
+     * Switches active display pipeline mode on the connected host
+     */
+    fun `setDisplayMode`(`mode`: FfiDisplayMode)
+    
+    /**
      * Toggles Privacy Mute (pausing 2-way clipboard sync)
      */
     fun `setPrivacyMuted`(`muted`: kotlin.Boolean)
@@ -1983,6 +1997,21 @@ open class ScrDeckClientSession: Disposable, AutoCloseable, ScrDeckClientSession
 
     
     /**
+     * Switches active display pipeline mode on the connected host
+     */
+    @Throws(ScrDeckException::class)override fun `setDisplayMode`(`mode`: FfiDisplayMode)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(ScrDeckException) { _status ->
+    UniffiLib.INSTANCE.uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(
+        it, FfiConverterTypeFfiDisplayMode.lower(`mode`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Toggles Privacy Mute (pausing 2-way clipboard sync)
      */override fun `setPrivacyMuted`(`muted`: kotlin.Boolean)
         = 
@@ -2003,11 +2032,11 @@ open class ScrDeckClientSession: Disposable, AutoCloseable, ScrDeckClientSession
     /**
      * Connects to a ScrDeck host endpoint over QUIC and performs protocol handshake
      */
-    @Throws(ScrDeckException::class) fun `connect`(`hostIp`: kotlin.String, `hostPort`: kotlin.UShort, `deviceName`: kotlin.String, `screenWidth`: kotlin.UInt, `screenHeight`: kotlin.UInt, `scaleFactor`: kotlin.Float): ScrDeckClientSession {
+    @Throws(ScrDeckException::class) fun `connect`(`hostIp`: kotlin.String, `hostPort`: kotlin.UShort, `deviceName`: kotlin.String, `screenWidth`: kotlin.UInt, `screenHeight`: kotlin.UInt, `scaleFactor`: kotlin.Float, `displayMode`: FfiDisplayMode): ScrDeckClientSession {
             return FfiConverterTypeScrDeckClientSession.lift(
     uniffiRustCallWithError(ScrDeckException) { _status ->
     UniffiLib.INSTANCE.uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(
-        FfiConverterString.lower(`hostIp`),FfiConverterUShort.lower(`hostPort`),FfiConverterString.lower(`deviceName`),FfiConverterUInt.lower(`screenWidth`),FfiConverterUInt.lower(`screenHeight`),FfiConverterFloat.lower(`scaleFactor`),_status)
+        FfiConverterString.lower(`hostIp`),FfiConverterUShort.lower(`hostPort`),FfiConverterString.lower(`deviceName`),FfiConverterUInt.lower(`screenWidth`),FfiConverterUInt.lower(`screenHeight`),FfiConverterFloat.lower(`scaleFactor`),FfiConverterTypeFfiDisplayMode.lower(`displayMode`),_status)
 }
     )
     }
@@ -2219,6 +2248,37 @@ public object FfiConverterTypeFfiButtonState: FfiConverterRustBuffer<FfiButtonSt
     override fun allocationSize(value: FfiButtonState) = 4UL
 
     override fun write(value: FfiButtonState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FfiDisplayMode {
+    
+    EXTEND,
+    MIRROR,
+    INPUT_ONLY;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDisplayMode: FfiConverterRustBuffer<FfiDisplayMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiDisplayMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiDisplayMode) = 4UL
+
+    override fun write(value: FfiDisplayMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

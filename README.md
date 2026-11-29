@@ -114,29 +114,43 @@ ScrDeck/
 
 - **Rust Toolchain**: 1.80+ (`rustup default stable`)
 - **Flutter SDK**: 3.24+ / 3.50+ (`flutter --version`)
-- **System Libraries (Linux Host)**:
+- **System Libraries (Linux Build & Desktop GUI)**:
   ```bash
-  sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
-                   libasound2-dev libx11-dev libxtst-dev libxdo-dev
+  sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+                   patchelf libasound2-dev libx11-dev libxtst-dev libxdo-dev \
+                   ffmpeg nasm
   ```
-- **Android Studio / SDK**: Android SDK 34+ for mobile build
+- **Android Studio / SDK**: Android SDK 34+ & NDK for mobile build
 
 ---
 
-### 1. Running the Host Desktop Server
+### 1. Installing or Running the Host Desktop Server
 
-#### Graphical Mode (Tauri v2 Popover)
+> Deep dive for contributors: [crates/scrdeck-host/README.md](crates/scrdeck-host/README.md) · [docs/scrdeck-host-architecture.md](docs/scrdeck-host-architecture.md)
+
+#### Install on Linux Desktop (`.deb` or `~/.local`)
 ```bash
-cargo run --bin scrdeck --features gui
+# Option A: Build & install Debian/Ubuntu package
+./crates/scrdeck-host/packaging/linux/build-deb.sh
+sudo apt install ./target/bundle/scrdeck-host_0.1.0_amd64.deb
+
+# Option B: Install from source to ~/.local (no sudo required)
+./crates/scrdeck-host/packaging/linux/install.sh
 ```
 
-#### Headless CLI Mode (Terminal / Server)
+#### Build Native Installers via Tauri CLI (Linux / Windows / macOS)
 ```bash
-# Run headless host listening on default port 7878 with PIN 849201
-cargo run --bin scrdeck -- --headless --port 7878 --pin 849201
+cargo install tauri-cli --version ^2
+cd crates/scrdeck-host && cargo tauri build
+```
 
-# Input-only mode (disables screen capture for minimal CPU/bandwidth)
-cargo run --bin scrdeck -- --headless --input-only
+#### Run Directly from Source
+```bash
+# Graphical Mode (Tauri v2 Popover + System Tray, enabled by default)
+cargo run --release --bin scrdeck
+
+# Headless CLI Mode (terminal / background server)
+cargo run --release --bin scrdeck -- --headless --port 7878
 ```
 
 ---
@@ -162,8 +176,8 @@ flutter run -d ios
 Run unit and integration tests across all workspace crates:
 
 ```bash
-# Test Rust Core & Host crates
-cargo test --workspace --features gui
+# Test Rust Core & Host crates (GUI enabled by default)
+cargo test --workspace
 
 # Test Flutter Client widgets & state
 cd scrdeck-client && flutter test

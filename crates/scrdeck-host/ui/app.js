@@ -107,6 +107,7 @@ async function invoke(cmd, args = {}) {
 let currentSettings = {
   fps: 60,
   bitrate_kbps: 15000,
+  display_mode: 'extend',
   input_only: false,
   clipboard_sync_enabled: true,
   server_running: true,
@@ -233,9 +234,11 @@ function applySettingsToUI() {
   if (dom.toggleClipboard) dom.toggleClipboard.checked = currentSettings.clipboard_sync_enabled;
 
   // Sync Mode buttons
-  if (currentSettings.input_only) {
+  if (currentSettings.input_only || currentSettings.display_mode === 'input_only') {
     setActiveMode('input', false);
-  } else if (currentMode === 'input') {
+  } else if (currentSettings.display_mode === 'mirror') {
+    setActiveMode('mirror', false);
+  } else {
     setActiveMode('extend', false);
   }
 
@@ -272,6 +275,7 @@ function setActiveMode(mode, save = true) {
 
   if (mode === 'input') {
     currentSettings.input_only = true;
+    currentSettings.display_mode = 'input_only';
     if (dom.toggleInputOnly) dom.toggleInputOnly.checked = true;
     if (dom.clientSub) dom.clientSub.textContent = 'Touchpad & Keyboard Mode (Display Off)';
     if (dom.telemFps) dom.telemFps.textContent = '0.0';
@@ -281,13 +285,15 @@ function setActiveMode(mode, save = true) {
       saveSettings();
     }
   } else {
-    if (currentSettings.input_only) {
-      currentSettings.input_only = false;
-      if (dom.toggleInputOnly) dom.toggleInputOnly.checked = false;
-      if (save) {
+    const wasInputOnly = currentSettings.input_only;
+    currentSettings.input_only = false;
+    currentSettings.display_mode = mode === 'mirror' ? 'mirror' : 'extend';
+    if (dom.toggleInputOnly) dom.toggleInputOnly.checked = false;
+    if (save) {
+      if (wasInputOnly) {
         invoke('toggle_input_only_cmd', { enabled: false });
-        saveSettings();
       }
+      saveSettings();
     }
     if (dom.telemFps) dom.telemFps.textContent = `${currentSettings.fps}.0`;
     const mbps = Math.round(currentSettings.bitrate_kbps / 1000);

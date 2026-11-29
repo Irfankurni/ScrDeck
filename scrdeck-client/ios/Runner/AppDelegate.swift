@@ -102,6 +102,8 @@ import UIKit
             let width = UInt32(args["width"] as? Int ?? Int(UIScreen.main.nativeBounds.width))
             let height = UInt32(args["height"] as? Int ?? Int(UIScreen.main.nativeBounds.height))
             let scale = Float(args["scale"] as? Double ?? Double(UIScreen.main.scale))
+            let modeStr = args["mode"] as? String ?? "extend"
+            let displayMode = parseDisplayMode(modeStr)
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 do {
@@ -111,10 +113,11 @@ import UIKit
                         deviceName: deviceName,
                         screenWidth: width,
                         screenHeight: height,
-                        scaleFactor: scale
+                        scaleFactor: scale,
+                        displayMode: displayMode
                     )
                     self?.activeSession = session
-                    self?.startSessionLoops(session: session)
+                    self?.startSessionLoops(session: session, enableVideo: displayMode != .inputOnly)
                     DispatchQueue.main.async { result(true) }
                 } catch {
                     // Fallback simulated session
@@ -122,11 +125,28 @@ import UIKit
                 }
             }
 
+        case "setDisplayMode":
+            if let args = call.arguments as? [String: Any],
+               let modeStr = args["mode"] as? String {
+                try? activeSession?.setDisplayMode(mode: parseDisplayMode(modeStr))
+            }
+            result(true)
+
         case "disconnect":
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             activeSession?.disconnect()
             activeSession = nil
             videoDecoder?.stop()
             videoDecoder = nil
+            result(true)
+
+        case "setKeepScreenOn":
+            let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = enabled
+            }
             result(true)
 
         case "sendCursorDelta":
@@ -216,14 +236,32 @@ import UIKit
         }
     }
 
-    private func startSessionLoops(session: ScrDeckClientSession) {
-        // Video reception loop
-        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            while self?.activeSession != nil {
-                if let chunk = try? session.pollVideoChunk(timeoutMs: 5) {
-                    self?.videoDecoder?.feedSample(data: chunk.payload, isKeyframe: chunk.isKeyframe)
-                } else {
-                    Thread.sleep(forTimeInterval: 0.002)
+    private func parseDisplayMode(_ mode: String) -> FfiDisplayMode {
+        switch mode {
+        case "mirror":
+            return .mirror
+        case "inputOnly", "input_only", "input":
+            return .inputOnly
+        default:
+            return .extend
+        }
+    }
+
+    private func startSessionLoops(session: ScrDeckClientSession, enableVideo: Bool = true) {
+        // Video reception loop: skipped in Input-Only mode to save battery & CPU.
+        if enableVideo {
+            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                while self?.activeSession === session {
+                    do {
+                        if let chunk = try session.pollVideoChunk(timeoutMs: 16) {
+                            self?.videoDecoder?.feedSample(data: chunk.payload, isKeyframe: chunk.isKeyframe)
+                        }
+                    } catch ScrDeckError.SessionClosed {
+                        break
+                    } catch {
+                        if self?.activeSession !== session { break }
+                        Thread.sleep(forTimeInterval: 0.01)
+                    }
                 }
             }
         }

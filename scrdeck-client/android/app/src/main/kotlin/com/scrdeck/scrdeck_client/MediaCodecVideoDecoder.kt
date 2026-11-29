@@ -8,6 +8,7 @@ import android.view.Surface
 import io.flutter.view.TextureRegistry
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -41,11 +42,13 @@ class MediaCodecVideoDecoder(
     private val isRunning = AtomicBoolean(false)
     private var telemetryThread: Thread? = null
 
-    // Telemetry tracking
+    // Telemetry tracking (shared between decode thread and telemetry thread)
     private val framesDecodedCount = AtomicLong(0)
+    private val frameCountInWindow = AtomicInteger(0)
+    private val bytesReceivedInWindow = AtomicLong(0)
     private var lastFpsTimestamp = SystemClock.elapsedRealtime()
-    private var frameCountInWindow = 0
-    private var bytesReceivedInWindow = 0L
+    private var configuredWidth = width
+    private var configuredHeight = height
 
     fun start() {
         if (isRunning.get()) return
@@ -87,15 +90,27 @@ class MediaCodecVideoDecoder(
         if (!isRunning.get() || data.isEmpty()) return
 
         try {
-            val inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            drainOutput(activeCodec)
+
+            var inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            if (inputIndex < 0) {
+                drainOutput(activeCodec)
+                inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            }
             if (inputIndex >= 0) {
                 val inputBuffer: ByteBuffer? = activeCodec.getInputBuffer(inputIndex)
-                inputBuffer?.clear()
-                inputBuffer?.put(data)
-                val flags = if (isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                activeCodec.queueInputBuffer(inputIndex, 0, data.size, ptsUs, flags)
-
-                bytesReceivedInWindow += data.size
+                if (inputBuffer != null) {
+                    inputBuffer.clear()
+                    if (inputBuffer.remaining() >= data.size) {
+                        inputBuffer.put(data)
+                        val flags = if (isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                        activeCodec.queueInputBuffer(inputIndex, 0, data.size, ptsUs, flags)
+                        bytesReceivedInWindow.addAndGet(data.size.toLong())
+                    } else {
+                        activeCodec.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0)
+                        Log.w(TAG, "Frame size ${data.size} exceeds MediaCodec input buffer ${inputBuffer.capacity()}")
+                    }
+                }
             }
 
             drainOutput(activeCodec)
@@ -114,16 +129,29 @@ class MediaCodecVideoDecoder(
 
         while (outputIndex >= 0 || outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
             when {
-                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ->
-                    Log.i(TAG, "MediaCodec output format changed: ${activeCodec.outputFormat}")
+                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val outFormat = activeCodec.outputFormat
+                    Log.i(TAG, "MediaCodec output format changed: $outFormat")
+                    if (outFormat.containsKey(MediaFormat.KEY_WIDTH) &&
+                        outFormat.containsKey(MediaFormat.KEY_HEIGHT)
+                    ) {
+                        val outW = outFormat.getInteger(MediaFormat.KEY_WIDTH)
+                        val outH = outFormat.getInteger(MediaFormat.KEY_HEIGHT)
+                        if (outW > 0 && outH > 0 && (outW != configuredWidth || outH != configuredHeight)) {
+                            configuredWidth = outW
+                            configuredHeight = outH
+                            surfaceEntry.surfaceTexture().setDefaultBufferSize(outW, outH)
+                        }
+                    }
+                }
                 outputIndex >= 0 -> {
                     // render=true pushes frame directly onto SurfaceTexture → Flutter compositor
                     activeCodec.releaseOutputBuffer(outputIndex, true)
                     val count = framesDecodedCount.incrementAndGet()
-                    frameCountInWindow++
+                    frameCountInWindow.incrementAndGet()
                     if (count == 1L) {
                         Log.i(TAG, "First frame rendered to Flutter SurfaceTexture!")
-                        onTelemetryUpdate(60.0, 3.0, 15.0, 1L)
+                        onTelemetryUpdate(0.0, 3.0, 0.0, 1L)
                     }
                 }
             }
@@ -141,15 +169,14 @@ class MediaCodecVideoDecoder(
                     val now = SystemClock.elapsedRealtime()
                     val durationSec = (now - lastFpsTimestamp) / 1000.0
                     if (durationSec >= 0.9) {
-                        val currentFps = frameCountInWindow / durationSec
+                        val frames = frameCountInWindow.getAndSet(0)
+                        val bytes = bytesReceivedInWindow.getAndSet(0L)
+                        val currentFps = frames / durationSec
                         val totalFrames = framesDecodedCount.get()
-                        val bitrateMbps = (bytesReceivedInWindow * 8.0) / (durationSec * 1_048_576.0)
+                        val bitrateMbps = (bytes * 8.0) / (durationSec * 1_048_576.0)
                         val estimatedLatency = 2.0 + if (currentFps > 55) 1.2 else 5.8
 
                         onTelemetryUpdate(currentFps, estimatedLatency, bitrateMbps, totalFrames)
-
-                        frameCountInWindow = 0
-                        bytesReceivedInWindow = 0L
                         lastFpsTimestamp = now
                     }
                 } catch (_: InterruptedException) {

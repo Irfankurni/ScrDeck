@@ -1,0 +1,92 @@
+name: CI Verify
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-linux:
+    name: Rust Tests & Linux Packaging
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build & runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libasound2-dev libx11-dev libxtst-dev libxdo-dev \
+            nasm ffmpeg desktop-file-utils dpkg
+
+      - name: Run workspace unit & integration tests
+        run: cargo test --workspace
+
+      - name: Verify headless CLI build (--no-default-features)
+        run: cargo check -p scrdeck-host --no-default-features
+
+      - name: Validate Linux packaging scripts & .desktop entry
+        run: |
+          desktop-file-validate crates/scrdeck-host/packaging/linux/scrdeck.desktop
+          bash -n crates/scrdeck-host/packaging/linux/build-deb.sh crates/scrdeck-host/packaging/linux/install.sh
+
+      - name: Build & verify .deb package
+        run: |
+          ./crates/scrdeck-host/packaging/linux/build-deb.sh
+          dpkg-deb --info target/bundle/scrdeck-host_*.deb
+          dpkg-deb --contents target/bundle/scrdeck-host_*.deb
+
+  rust-cross-check:
+    name: Rust Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install NASM (Windows)
+        if: matrix.os == 'windows-latest'
+        run: choco install nasm -y && echo "C:\Program Files\NASM" >> $GITHUB_PATH
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+  flutter-android:
+    name: Flutter Analyze, Tests & Android Kotlin
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies & run Flutter checks
+        working-directory: scrdeck-client
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Verify Android Kotlin compilation
+        working-directory: scrdeck-client/android
+        run: ./gradlew compileDebugKotlin --no-daemon

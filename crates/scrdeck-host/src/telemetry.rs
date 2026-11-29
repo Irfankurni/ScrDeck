@@ -93,6 +93,16 @@ impl TelemetryTracker {
         telem.latency_ms = 0.0;
     }
 
+    /// Updates streaming active status (e.g. when toggling Input-Only mode)
+    pub async fn set_streaming(&self, streaming: bool) {
+        let mut telem = self.metrics.write().await;
+        telem.is_streaming = streaming;
+        if !streaming {
+            telem.fps = 0.0;
+            telem.bitrate_kbps = 0;
+        }
+    }
+
     /// Update RTT latency from QUIC transport stats
     pub async fn update_latency(&self, rtt: Duration) {
         let rtt_ms = rtt.as_secs_f32() * 1000.0;

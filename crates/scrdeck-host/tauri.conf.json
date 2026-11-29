@@ -25,11 +25,52 @@
     }
   },
   "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "ScrDeck",
+    "category": "Utility",
+    "shortDescription": "Ultra-low latency second display, touchpad, and clipboard host",
+    "longDescription": "Turns Android tablets and iPads into a hardware-accelerated external monitor, precision trackpad, and wireless keyboard companion over USB or Wi-Fi QUIC.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
+      "icons/128x128@2x.png",
       "icons/icon.png",
-      "icons/icon.ico"
-    ]
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "priority": "optional",
+        "depends": [
+          "ffmpeg",
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1 | libappindicator3-1"
+        ],
+        "recommends": [
+          "adb",
+          "libva-drm2",
+          "va-driver-all | intel-media-va-driver | mesa-va-drivers"
+        ],
+        "desktopTemplate": "packaging/linux/scrdeck.desktop",
+        "files": {
+          "/usr/lib/systemd/user/scrdeck.service": "packaging/linux/scrdeck.service",
+          "/usr/share/icons/hicolor/scalable/apps/scrdeck.svg": "icons/scrdeck.svg"
+        }
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }

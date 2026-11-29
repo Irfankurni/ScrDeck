@@ -1,3 +1,4 @@
+use super::handshake::DisplayMode;
 use serde::{Deserialize, Serialize};
 
 /// Mouse button types
@@ -103,4 +104,6 @@ pub enum InputPacket {
     },
     /// High-level precision trackpad gesture
     Gesture(TouchpadGesture),
+    /// Dynamic session display mode switch (Extend, Mirror, Input-Only)
+    SetDisplayMode(DisplayMode),
 }

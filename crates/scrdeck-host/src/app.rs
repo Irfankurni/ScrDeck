@@ -64,9 +64,10 @@ pub async fn get_settings_cmd(
 #[cfg(feature = "gui")]
 #[tauri::command]
 pub async fn update_settings_cmd(
-    new_settings: HostSettings,
+    mut new_settings: HostSettings,
     state: tauri::State<'_, AppState>,
 ) -> std::result::Result<(), String> {
+    new_settings.sync_mode();
     let mut settings = state.settings.write().await;
     *settings = new_settings;
     tracing::info!("Updated host settings: {:?}", *settings);
@@ -100,8 +101,14 @@ pub async fn toggle_input_only_cmd(
     state: tauri::State<'_, AppState>,
 ) -> std::result::Result<(), String> {
     let mut settings = state.settings.write().await;
-    settings.input_only = enabled;
-    tracing::info!("Input-Only mode set to: {enabled}");
+    if enabled {
+        settings.set_display_mode(scrdeck_core::protocol::DisplayMode::InputOnly);
+    } else if settings.display_mode == scrdeck_core::protocol::DisplayMode::InputOnly {
+        settings.set_display_mode(scrdeck_core::protocol::DisplayMode::Extend);
+    } else {
+        settings.input_only = false;
+    }
+    tracing::info!("Input-Only mode set to: {enabled} (display_mode={:?})", settings.display_mode);
     Ok(())
 }
 
@@ -134,6 +141,13 @@ pub fn run_tauri_app(app_state: AppState) {
         .setup(|app| {
             crate::tray::setup_tray(app.handle())?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Keep streaming daemon alive in the system tray when closing the popover window
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_pairing_info_cmd,

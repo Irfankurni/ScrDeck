@@ -57,6 +57,7 @@ pub trait InputInjector: Send + Sync {
                 tilt_x,
                 tilt_y,
             } => self.inject_touch(*touch_id, *x, *y, *phase, *pressure, *tilt_x, *tilt_y),
+            InputPacket::SetDisplayMode(_) => Ok(()),
         }
     }
 }

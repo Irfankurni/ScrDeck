@@ -4,7 +4,9 @@ pub mod input;
 pub mod video;
 
 pub use clipboard::ClipboardPacket;
-pub use handshake::{DeviceRole, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION};
+pub use handshake::{
+    DeviceRole, DisplayMode, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION,
+};
 pub use input::{
     ButtonState, InputPacket, KeyModifiers, MouseButton, SwipeDirection, TouchPhase,
     TouchpadGesture,
