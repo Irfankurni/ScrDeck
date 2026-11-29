@@ -167,7 +167,17 @@ fn try_switch_to_aoa(info: &DeviceInfo) {
         }
     };
 
-    let proto = match device
+    // On Windows (WinUSB), control transfers require a claimed Interface handle;
+    // on Linux/macOS, Device::control_in/out works directly without detaching kernel drivers.
+    #[cfg(target_os = "windows")]
+    let ctrl_handle = match device.claim_interface(0).wait() {
+        Ok(iface) => iface,
+        Err(_) => return,
+    };
+    #[cfg(not(target_os = "windows"))]
+    let ctrl_handle = &device;
+
+    let proto = match ctrl_handle
         .control_in(
             ControlIn {
                 control_type: ControlType::Vendor,
@@ -199,7 +209,7 @@ fn try_switch_to_aoa(info: &DeviceInfo) {
     ];
 
     for (idx, val) in strings {
-        if let Err(e) = device
+        if let Err(e) = ctrl_handle
             .control_out(
                 ControlOut {
                     control_type: ControlType::Vendor,
@@ -218,7 +228,7 @@ fn try_switch_to_aoa(info: &DeviceInfo) {
         }
     }
 
-    match device
+    match ctrl_handle
         .control_out(
             ControlOut {
                 control_type: ControlType::Vendor,
