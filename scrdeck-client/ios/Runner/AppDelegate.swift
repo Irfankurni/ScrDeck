@@ -18,6 +18,7 @@ import UIKit
     private var discoveryEventSink: FlutterEventSink?
 
     private var videoDecoder: VideoToolboxDecoder?
+    private var textureRegistry: FlutterTextureRegistry?
     private var activeSession: ScrDeckClientSession?
     private var deviceBrowser: FfiDeviceBrowser?
 
@@ -30,7 +31,8 @@ import UIKit
 
     func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
         GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-        setupPlatformChannels(messenger: engineBridge.engine.binaryMessenger)
+        textureRegistry = engineBridge.applicationRegistrar.textures()
+        setupPlatformChannels(messenger: engineBridge.applicationRegistrar.messenger())
     }
 
     private func setupPlatformChannels(messenger: FlutterBinaryMessenger) {
@@ -62,16 +64,15 @@ import UIKit
     }
 
     private func handleMethodCall(call: FlutterMethodCall, result: @escaping FlutterResult) {
-        guard let controller = window?.rootViewController as? FlutterViewController else {
-            result(FlutterError(code: "NO_CONTROLLER", message: "Root view controller missing", details: nil))
-            return
-        }
-
         switch call.method {
         case "initDecoder":
+            guard let registry = textureRegistry ?? (window?.rootViewController as? FlutterTextureRegistry) else {
+                result(FlutterError(code: "NO_REGISTRY", message: "FlutterTextureRegistry unavailable", details: nil))
+                return
+            }
             videoDecoder?.stop()
             let decoder = VideoToolboxDecoder(
-                textureRegistry: controller,
+                textureRegistry: registry,
                 onTelemetryUpdate: { [weak self] (fps, latencyMs, bitrateMbps, framesDecoded) in
                     DispatchQueue.main.async {
                         self?.telemetryEventSink?(
@@ -185,7 +186,7 @@ import UIKit
                 let meta = args["meta"] as? Bool ?? false
                 let modifiers = FfiKeyModifiers(ctrl: ctrl, alt: alt, shift: shift, cmd: meta)
                 let state: FfiButtonState = isDown ? .pressed : .released
-                try? activeSession?.sendKey(keycode: UInt32(keycode), state: state, modifiers: modifiers)
+                try? activeSession?.sendKey(keyCode: UInt32(keycode), state: state, modifiers: modifiers)
             }
             result(true)
 
