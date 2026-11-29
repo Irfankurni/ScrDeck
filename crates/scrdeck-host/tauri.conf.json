@@ -58,6 +58,7 @@
         "desktopTemplate": "packaging/linux/scrdeck.desktop",
         "files": {
           "/usr/lib/systemd/user/scrdeck.service": "packaging/linux/scrdeck.service",
+          "/usr/lib/udev/rules.d/70-scrdeck-usb.rules": "packaging/linux/70-scrdeck-usb.rules",
           "/usr/share/icons/hicolor/scalable/apps/scrdeck.svg": "icons/scrdeck.svg"
         }
       },

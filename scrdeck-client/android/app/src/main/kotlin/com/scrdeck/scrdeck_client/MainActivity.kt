@@ -1,7 +1,16 @@
 package com.scrdeck.scrdeck_client
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.WindowManager
 import androidx.annotation.NonNull
@@ -10,13 +19,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.DataInputStream
+import java.io.Closeable
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import uniffi.scrdeck_core.*
@@ -35,6 +50,8 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         private const val DISCOVERY_CHANNEL = "com.scrdeck/discovery"
         private const val ADB_TUNNEL_HOST = "127.0.0.1"
         private const val ADB_TUNNEL_PORT = 7879
+        private const val AOA_TUNNEL_PORT = 7880
+        private const val ACTION_USB_PERMISSION = "com.scrdeck.scrdeck_client.USB_ACCESSORY_PERMISSION"
         private const val MAX_TUNNEL_PACKET_BYTES = 65_507
     }
 
@@ -49,11 +66,29 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usbBridgeRunning = AtomicBoolean(false)
-    private var usbBridgeTcp: Socket? = null
+    private var usbBridgeCloseable: Closeable? = null
     private var usbBridgeUdp: DatagramSocket? = null
+    private var usbPermissionLatch: CountDownLatch? = null
+    private var usbReceiverRegistered = false
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_USB_PERMISSION -> {
+                    usbPermissionLatch?.countDown()
+                }
+                UsbManager.ACTION_USB_ACCESSORY_DETACHED -> {
+                    if (usbBridgeCloseable is ParcelFileDescriptor) {
+                        stopUsbBridge()
+                    }
+                }
+            }
+        }
+    }
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerUsbReceiver()
 
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BRIDGE_CHANNEL).apply {
             setMethodCallHandler(this@MainActivity)
@@ -147,9 +182,11 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         stopUsbBridge()
                         var connectPort = port
 
-                        // When connecting via ADB USB tunnel (127.0.0.1:7879), bridge local QUIC UDP
-                        // through the adb-reversed TCP socket so libscrdeck_core works over plain USB.
-                        if (ip == ADB_TUNNEL_HOST && port == ADB_TUNNEL_PORT) {
+                        // Bridge local QUIC UDP over either Direct USB AOA (no USB debugging) or ADB reverse TCP
+                        if (ip == ADB_TUNNEL_HOST && port == AOA_TUNNEL_PORT) {
+                            connectPort = startAoaBridge()
+                            Log.i(TAG, "Started Direct USB AOA bridge on 127.0.0.1:$connectPort")
+                        } else if (ip == ADB_TUNNEL_HOST && port == ADB_TUNNEL_PORT) {
                             connectPort = startUsbBridge(ip, port)
                             Log.i(TAG, "Started ADB USB UDP<->TCP bridge on 127.0.0.1:$connectPort -> $ip:$port")
                         }
@@ -182,6 +219,9 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                 val modeStr = call.argument<String>("mode") ?: "extend"
                 val displayMode = parseDisplayMode(modeStr)
                 try {
+                    if (displayMode != FfiDisplayMode.INPUT_ONLY) {
+                        videoDecoder?.requestKeyframeSync(flushDecoder = true)
+                    }
                     activeSession?.setDisplayMode(displayMode)
                     result.success(true)
                 } catch (e: Exception) {
@@ -260,7 +300,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             "checkUsbConnected" -> {
                 Thread {
                     val isUsb = try {
-                        isAdbTunnelReachable() || checkArpForUsbHosts().isNotEmpty()
+                        findScrDeckAccessory() != null || isAdbTunnelReachable() || checkArpForUsbHosts().isNotEmpty()
                     } catch (_: Exception) {
                         false
                     }
@@ -290,7 +330,28 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         val seen = mutableSetOf<String>()
                         while (deviceBrowser === browser) {
                             try {
-                                // 0. Check for ADB USB tunnel (`adb reverse tcp:7879 tcp:7879`)
+                                // 0. Direct USB AOA Accessory (works with USB Debugging OFF)
+                                if (findScrDeckAccessory() != null) {
+                                    val key = "$ADB_TUNNEL_HOST:$AOA_TUNNEL_PORT"
+                                    if (seen.add(key)) {
+                                        discoveredList.add(
+                                            0,
+                                            mapOf(
+                                                "id" to "usb-aoa",
+                                                "name" to "Host PC (USB • Direct AOA)",
+                                                "ip" to ADB_TUNNEL_HOST,
+                                                "port" to AOA_TUNNEL_PORT,
+                                                "osType" to "Direct USB",
+                                                "isUsb" to true,
+                                                "latency" to 1.2
+                                            )
+                                        )
+                                        val snapshot = ArrayList(discoveredList)
+                                        mainHandler.post { discoveryEventSink?.success(snapshot) }
+                                    }
+                                }
+
+                                // 1. Check for ADB USB tunnel (`adb reverse tcp:7879 tcp:7879`)
                                 if (isAdbTunnelReachable()) {
                                     val key = "$ADB_TUNNEL_HOST:$ADB_TUNNEL_PORT"
                                     if (seen.add(key)) {
@@ -407,28 +468,94 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         }
     }
 
+    private fun registerUsbReceiver() {
+        if (usbReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(ACTION_USB_PERMISSION)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(usbReceiver, filter)
+        }
+        usbReceiverRegistered = true
+    }
+
+    private fun findScrDeckAccessory(): UsbAccessory? {
+        val usbManager = applicationContext.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return null
+        val list = usbManager.accessoryList ?: return null
+        return list.firstOrNull {
+            it.manufacturer.equals("ScrDeck", ignoreCase = true) ||
+                it.model.contains("ScrDeck", ignoreCase = true)
+        } ?: list.singleOrNull()
+    }
+
+    private fun startAoaBridge(): Int {
+        val usbManager = applicationContext.getSystemService(Context.USB_SERVICE) as? UsbManager
+            ?: throw IllegalStateException("Android UsbManager service unavailable")
+        val accessory = findScrDeckAccessory()
+            ?: throw IllegalStateException("ScrDeck USB accessory not attached")
+
+        if (!usbManager.hasPermission(accessory)) {
+            val latch = CountDownLatch(1)
+            usbPermissionLatch = latch
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val pi = PendingIntent.getBroadcast(
+                this,
+                0,
+                Intent(ACTION_USB_PERMISSION).apply { setPackage(packageName) },
+                flags
+            )
+            usbManager.requestPermission(accessory, pi)
+            latch.await(15, TimeUnit.SECONDS)
+            usbPermissionLatch = null
+        }
+
+        if (!usbManager.hasPermission(accessory)) {
+            throw SecurityException("USB Accessory permission denied by user")
+        }
+
+        val pfd: ParcelFileDescriptor = usbManager.openAccessory(accessory)
+            ?: throw IllegalStateException("Failed to open USB Accessory file descriptor")
+        val fd = pfd.fileDescriptor
+        return startFramedStreamBridge(FileInputStream(fd), FileOutputStream(fd), pfd)
+    }
+
     private fun startUsbBridge(tcpHost: String, tcpPort: Int): Int {
         val tcpSocket = Socket().apply {
             tcpNoDelay = true
             connect(InetSocketAddress(tcpHost, tcpPort), 1000)
         }
+        return startFramedStreamBridge(tcpSocket.getInputStream(), tcpSocket.getOutputStream(), tcpSocket)
+    }
+
+    private fun startFramedStreamBridge(
+        rawIn: InputStream,
+        rawOut: OutputStream,
+        transportCloseable: Closeable
+    ): Int {
         val udpSocket = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val localUdpPort = udpSocket.localPort
 
-        usbBridgeTcp = tcpSocket
+        usbBridgeCloseable = transportCloseable
         usbBridgeUdp = udpSocket
         usbBridgeRunning.set(true)
 
         val clientUdpAddr = AtomicReference<SocketAddress?>(null)
 
-        // Local QUIC UDP -> Host TCP relay
+        // Local QUIC UDP -> Host USB/TCP stream
         Thread {
             val recvBuf = ByteArray(MAX_TUNNEL_PACKET_BYTES)
             val frameBuf = ByteArray(2 + MAX_TUNNEL_PACKET_BYTES)
             val pkt = DatagramPacket(recvBuf, recvBuf.size)
-            val out = tcpSocket.getOutputStream()
             try {
-                while (usbBridgeRunning.get() && usbBridgeTcp === tcpSocket) {
+                while (usbBridgeRunning.get() && usbBridgeCloseable === transportCloseable) {
                     udpSocket.receive(pkt)
                     clientUdpAddr.compareAndSet(null, pkt.socketAddress)
                     val len = pkt.length
@@ -436,42 +563,75 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         frameBuf[0] = ((len ushr 8) and 0xFF).toByte()
                         frameBuf[1] = (len and 0xFF).toByte()
                         System.arraycopy(recvBuf, 0, frameBuf, 2, len)
-                        out.write(frameBuf, 0, 2 + len)
-                        out.flush()
+                        rawOut.write(frameBuf, 0, 2 + len)
+                        rawOut.flush()
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (usbBridgeRunning.get() && usbBridgeCloseable === transportCloseable) {
+                    Log.w(TAG, "USB stream writer stopped: ${e.message}")
+                }
             } finally {
-                try { tcpSocket.close() } catch (_: Exception) {}
+                try { transportCloseable.close() } catch (_: Exception) {}
                 try { udpSocket.close() } catch (_: Exception) {}
             }
         }.apply {
-            name = "ScrDeck-UsbUdpToTcp"
+            name = "ScrDeck-UsbUdpToStream"
             isDaemon = true
             start()
         }
 
-        // Host TCP relay -> Local QUIC UDP
+        // Host USB/TCP stream -> Local QUIC UDP
+        // Read in 16KB chunks: Android `/dev/usb_accessory` (`f_accessory`) requires buffer reads >= max USB packet
+        // (1-byte reads from DataInputStream cause -EOVERFLOW/hangs).
         Thread {
-            val inp = DataInputStream(tcpSocket.getInputStream())
-            val buf = ByteArray(MAX_TUNNEL_PACKET_BYTES)
+            val readBuf = ByteArray(16_384)
+            var accum = ByteArray(128 * 1024)
+            var accumLen = 0
             try {
-                while (usbBridgeRunning.get() && usbBridgeTcp === tcpSocket) {
-                    val len = inp.readUnsignedShort()
-                    if (len !in 1..MAX_TUNNEL_PACKET_BYTES) break
-                    inp.readFully(buf, 0, len)
-                    val target = clientUdpAddr.get()
-                    if (target != null) {
-                        udpSocket.send(DatagramPacket(buf, len, target))
+                while (usbBridgeRunning.get() && usbBridgeCloseable === transportCloseable) {
+                    val n = rawIn.read(readBuf)
+                    if (n < 0) break
+                    if (n == 0) continue
+
+                    if (accumLen + n > accum.size) {
+                        accum = accum.copyOf((accumLen + n).coerceAtLeast(accum.size * 2))
+                    }
+                    System.arraycopy(readBuf, 0, accum, accumLen, n)
+                    accumLen += n
+
+                    var offset = 0
+                    while (accumLen - offset >= 2) {
+                        val len = ((accum[offset].toInt() and 0xFF) shl 8) or (accum[offset + 1].toInt() and 0xFF)
+                        if (len !in 1..MAX_TUNNEL_PACKET_BYTES) {
+                            throw IllegalStateException("Invalid framed USB packet length: $len")
+                        }
+                        if (accumLen - offset < 2 + len) break
+                        val target = clientUdpAddr.get()
+                        if (target != null) {
+                            udpSocket.send(DatagramPacket(accum, offset + 2, len, target))
+                        }
+                        offset += 2 + len
+                    }
+
+                    if (offset > 0) {
+                        val remaining = accumLen - offset
+                        if (remaining > 0) {
+                            System.arraycopy(accum, offset, accum, 0, remaining)
+                        }
+                        accumLen = remaining
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (usbBridgeRunning.get() && usbBridgeCloseable === transportCloseable) {
+                    Log.w(TAG, "USB stream reader stopped: ${e.message}")
+                }
             } finally {
-                try { tcpSocket.close() } catch (_: Exception) {}
+                try { transportCloseable.close() } catch (_: Exception) {}
                 try { udpSocket.close() } catch (_: Exception) {}
             }
         }.apply {
-            name = "ScrDeck-UsbTcpToUdp"
+            name = "ScrDeck-UsbStreamToUdp"
             isDaemon = true
             start()
         }
@@ -482,12 +642,12 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     private fun stopUsbBridge() {
         usbBridgeRunning.set(false)
         try {
-            usbBridgeTcp?.close()
+            usbBridgeCloseable?.close()
         } catch (_: Exception) {}
         try {
             usbBridgeUdp?.close()
         } catch (_: Exception) {}
-        usbBridgeTcp = null
+        usbBridgeCloseable = null
         usbBridgeUdp = null
     }
 
@@ -507,10 +667,17 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                 } catch (_: Exception) {}
 
+                var lastFrameId = 0L
                 while (activeSession === session) {
                     try {
                         val chunk = session.pollVideoChunk(16u)
                         if (chunk != null) {
+                            val fid = chunk.frameId.toLong()
+                            if (lastFrameId != 0L && fid != lastFrameId + 1L) {
+                                // Frame gap (mode switch or dropped datagram): flush stale DPB and wait for IDR
+                                videoDecoder?.requestKeyframeSync(flushDecoder = true)
+                            }
+                            lastFrameId = fid
                             videoDecoder?.feedSample(chunk.payload, chunk.isKeyframe)
                         }
                     } catch (e: ScrDeckException.SessionClosed) {
@@ -560,6 +727,10 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
 
     override fun onDestroy() {
         applyKeepScreenOn(false)
+        if (usbReceiverRegistered) {
+            try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
+            usbReceiverRegistered = false
+        }
         if (multicastLock?.isHeld == true) {
             multicastLock?.release()
         }

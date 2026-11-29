@@ -71,12 +71,20 @@ impl HostServer {
 
         tracing::info!("QUIC Transport Server listening on {local_addr}");
 
-        // Start ADB USB TCP-to-UDP relay + auto-reverse watcher
+        // Start ADB USB TCP-to-UDP relay + auto-reverse watcher + Direct USB AOA watcher
+        let adb_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let relay_handle = tokio::spawn(crate::usb_tunnel::run_usb_tcp_relay(
             usb_relay_port,
             local_addr.port(),
         ));
-        let adb_handle = tokio::spawn(crate::usb_tunnel::run_adb_reverse_watcher(usb_relay_port));
+        let adb_handle = tokio::spawn(crate::usb_tunnel::run_adb_reverse_watcher(
+            usb_relay_port,
+            Arc::clone(&adb_active),
+        ));
+        let aoa_handle = tokio::spawn(crate::usb_aoa::run_usb_aoa_watcher(
+            local_addr.port(),
+            adb_active,
+        ));
 
         // Start mDNS Broadcaster
         let instance_name = format!("ScrDeck-{}", self.device_name.replace(' ', "-"));
@@ -140,6 +148,7 @@ impl HostServer {
         }
         relay_handle.abort();
         adb_handle.abort();
+        aoa_handle.abort();
         server.close();
         tracing::info!("ScrDeck Host stopped cleanly.");
         Ok(())

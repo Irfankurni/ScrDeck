@@ -59,6 +59,10 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
         "$ICON_BASE/256x256/apps/scrdeck.png" \
         "$ICON_BASE/scalable/apps/scrdeck.svg" \
         "$SYSTEMD_USER_DIR/scrdeck.service"
+  if [[ "$MODE" == "system" ]]; then
+    rm -f "/etc/udev/rules.d/70-scrdeck-usb.rules"
+    command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules || true
+  fi
   echo "==> Uninstall complete."
   exit 0
 fi
@@ -84,6 +88,15 @@ install -m 0644 "$HOST_DIR/icons/32x32.png" "$ICON_BASE/32x32/apps/scrdeck.png"
 install -m 0644 "$HOST_DIR/icons/128x128.png" "$ICON_BASE/128x128/apps/scrdeck.png"
 install -m 0644 "$HOST_DIR/icons/256x256.png" "$ICON_BASE/256x256/apps/scrdeck.png"
 install -m 0644 "$HOST_DIR/icons/scrdeck.svg" "$ICON_BASE/scalable/apps/scrdeck.svg"
+
+if [[ "$MODE" == "system" ]]; then
+  mkdir -p "/etc/udev/rules.d"
+  install -m 0644 "$SCRIPT_DIR/70-scrdeck-usb.rules" "/etc/udev/rules.d/70-scrdeck-usb.rules"
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+    udevadm trigger --subsystem-match=usb || true
+  fi
+fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q "$APP_DIR" || true
