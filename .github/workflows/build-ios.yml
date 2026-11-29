@@ -1,0 +1,66 @@
+name: Build iOS / iPadOS (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - "scrdeck-client/**"
+      - "crates/scrdeck-core/**"
+      - ".github/workflows/build-ios.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iPadOS IPA (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build scrdeck-core static library for iOS (arm64)
+        run: |
+          cargo build --release -p scrdeck-core --target aarch64-apple-ios
+          mkdir -p scrdeck-client/ios/Runner/Libs
+          cp target/aarch64-apple-ios/release/libscrdeck_core.a scrdeck-client/ios/Runner/Libs/
+
+      - name: Regenerate UniFFI Swift bindings
+        run: |
+          cargo run -p scrdeck-core --bin uniffi-bindgen -- generate \
+            --library target/aarch64-apple-ios/release/libscrdeck_core.a \
+            --language swift \
+            --out-dir scrdeck-client/ios/Runner
+
+      - name: Build unsigned Flutter iOS app
+        working-directory: scrdeck-client
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        working-directory: scrdeck-client/build/ios/iphoneos
+        run: |
+          mkdir -p Payload
+          cp -R Runner.app Payload/
+          zip -r -y ScrDeck-iPadOS-unsigned.ipa Payload
+
+      - name: Upload iPadOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScrDeck-iPadOS-unsigned-ipa
+          path: scrdeck-client/build/ios/iphoneos/ScrDeck-iPadOS-unsigned.ipa
+          if-no-files-found: error

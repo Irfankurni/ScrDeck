@@ -119,9 +119,10 @@ cargo build --release -p scrdeck-host --no-default-features
 | `src/capture.rs` | `ScreenStreamer` + zero-bounds-check `bgra_to_nv12` / `rgba_to_nv12` / `bgra_to_yuv420` converters |
 | `src/wayland_capture.rs` | Pure-Rust Wayland `ext-image-copy-capture-v1` backend with dual ping-pong `wl_shm` buffers and direct NV12 output |
 | `src/encoder.rs` | `ActiveEncoder`: `FfmpegPipeEncoder` (overlapped stdin writer, Annex-B AU splitter, zero-CPU repeat) + `OpenH264Encoder` fallback |
+| `src/usb_aoa.rs` | Pure-Rust (`nusb`) Direct USB Android Open Accessory (AOA v1) switcher & bulk QUIC-datagram relay (works without USB Debugging) |
 | `src/usb_tunnel.rs` | ADB USB `adb reverse` watcher + length-prefixed TCP↔UDP QUIC datagram relay (`127.0.0.1:7879 -> 127.0.0.1:7878`) |
 | `ui/` | Dependency-free Tauri HTML/CSS/JS popover frontend (`index.html`, `styles.css`, `app.js`) |
-| `packaging/linux/` | FreeDesktop `.desktop` entry, `systemd --user` service, `.deb` builder (`build-deb.sh`), and `install.sh` |
+| `packaging/linux/` | FreeDesktop `.desktop` entry, `systemd --user` service, `70-scrdeck-usb.rules`, `.deb` builder (`build-deb.sh`), and `install.sh` |
 | `icons/` | App icons (`scrdeck.svg`, PNGs, `icon.ico`, `icon.icns`) |
 | `tests/host_tests.rs` | Integration tests for default settings, pairing QR output, and headless session lifecycle |
 

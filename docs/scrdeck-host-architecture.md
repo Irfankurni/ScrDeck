@@ -103,11 +103,11 @@ Do not modify these flags in `build_ffmpeg_args` without testing on Intel Gen9�
    - Splits encoded H.264 frames into MTU-safe `VideoChunkPacket` chunks (`<= 1100` bytes payload) and sends via `conn.send_video_chunk`, micro-pacing only keyframe bursts (`total_chunks > 16`).
    - Uses fixed-deadline `next_tick += frame_interval` sleeping (resetting only if stalled `> 3` frames) to avoid 1–2 ms loop jitter drifting below 60 FPS.
 
-### D. ADB USB Tunnel (`src/usb_tunnel.rs`)
+### D. USB Transport: Direct AOA & ADB Tunnel (`src/usb_aoa.rs`, `src/usb_tunnel.rs`)
 
-Android apps cannot directly bind raw USB networking without root, and standard `adb forward`/`reverse` tunnels TCP rather than UDP. `usb_tunnel.rs` solves this transparently:
-- `run_adb_reverse_watcher` finds `adb` (in `PATH` or Android SDK default folders), checks `adb devices` every 2 seconds, and runs `adb -s <serial> reverse tcp:7879 tcp:7879` automatically on connect/re-plug.
-- `run_usb_tcp_relay` listens on `127.0.0.1:7879` (`TCP_NODELAY`), reads 2-byte big-endian length-prefixed QUIC datagrams from ADB, and forwards them to the host QUIC UDP socket (`127.0.0.1:7878`) and back.
+ScrDeck supports Android wired USB both **without USB Debugging** and **with ADB**:
+- **Direct USB AOA (`usb_aoa.rs`)**: Uses pure-Rust `nusb` to probe non-ADB mobile devices via AOA vendor control requests (`51`–`53`) and switch them into Android Open Accessory mode (`0x18D1:0x2D00` / `0x2D01`). Once attached, raw USB Bulk IN/OUT endpoints relay `[u16 BE len][QUIC UDP datagram]` directly to/from `127.0.0.1:7878`. Linux desktop `.deb` / `--system` installs ship `/usr/lib/udev/rules.d/70-scrdeck-usb.rules` (`TAG+="uaccess"`) so no `root` privileges are needed.
+- **ADB Coexistence (`usb_tunnel.rs`)**: `run_adb_reverse_watcher` detects authorized ADB devices every 2 seconds, updates a shared `adb_active` flag (so `usb_aoa` never interrupts active `adb` / `flutter run` workflows), and forwards `adb -s <serial> reverse tcp:7879 tcp:7879` into `run_usb_tcp_relay`.
 
 ### E. Tauri GUI & Tray (`src/app.rs`, `src/tray.rs`, `ui/app.js`)
 

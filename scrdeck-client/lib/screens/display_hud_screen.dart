@@ -36,6 +36,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
   StreamSubscription? _telemetrySub;
   StreamSubscription? _clipboardSub;
   bool isKeyboardVisible = false;
+  bool isHudVisible = true;
   bool isStreamOverlayVisible = true;
   String lastClipboard = 'https://github.com/rust-lang/rust';
   String lastTouchEvent = 'TOUCH ACTIVE • WAITING INPUT';
@@ -227,41 +228,72 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
           // 1. Fullscreen Video Stream Surface
           _buildVideoStreamCanvas(),
 
-          // 2. Stylus / Touch Feedback Top Bar
-          Positioned(
-            top: 10,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: ScrDeckTheme.borderHairline),
-                ),
-                child: Text(
-                  lastTouchEvent,
-                  style: ScrDeckTheme.monoStyle(
-                    fontSize: 9,
-                    color: telemetry.inputMode == StreamInputMode.stylus
-                        ? ScrDeckTheme.cyan
-                        : ScrDeckTheme.amber,
+          // 2. Stylus / Touch Feedback Top Bar & Floating HUD Pill (hideable for pure display)
+          if (isHudVisible) ...[
+            Positioned(
+              top: 10,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: ScrDeckTheme.borderHairline),
+                  ),
+                  child: Text(
+                    lastTouchEvent,
+                    style: ScrDeckTheme.monoStyle(
+                      fontSize: 9,
+                      color: telemetry.inputMode == StreamInputMode.stylus
+                          ? ScrDeckTheme.cyan
+                          : ScrDeckTheme.amber,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-          // 3. Floating Draggable Semi-Transparent HUD Pill
-          FloatingHudPill(
-            telemetry: telemetry,
-            isKeyboardVisible: isKeyboardVisible,
-            onToggleKeyboard: _toggleKeyboard,
-            onToggleStylusMode: _toggleStylusMode,
-            onRotateOrientation: _rotateOrientation,
-            onDisconnect: _disconnect,
-          ),
+            // 3. Floating Draggable Semi-Transparent HUD Pill
+            FloatingHudPill(
+              telemetry: telemetry,
+              isKeyboardVisible: isKeyboardVisible,
+              onToggleKeyboard: _toggleKeyboard,
+              onToggleStylusMode: _toggleStylusMode,
+              onRotateOrientation: _rotateOrientation,
+              onDisconnect: _disconnect,
+              onToggleHudVisibility: () {
+                HapticFeedback.selectionClick();
+                setState(() => isHudVisible = false);
+              },
+            ),
+          ] else
+            Positioned(
+              top: 12,
+              right: 12,
+              child: SafeArea(
+                child: GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => isHudVisible = true);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: ScrDeckTheme.borderHairline),
+                    ),
+                    child: const Icon(
+                      Icons.visibility_outlined,
+                      size: 16,
+                      color: ScrDeckTheme.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
 
           // 4. Slide-up Virtual Keyboard Drawer
           if (isKeyboardVisible)

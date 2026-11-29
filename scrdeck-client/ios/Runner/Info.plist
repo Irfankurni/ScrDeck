@@ -4,6 +4,13 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>ScrDeck requires camera access to scan pairing QR codes from host PCs.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ScrDeck requires local network access to discover and stream from your host PC over Wi-Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_scrdeck._udp</string>
+		<string>_scrdeck._tcp</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

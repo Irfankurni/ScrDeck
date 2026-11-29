@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -76,10 +78,10 @@ async fn bridge_tcp_to_udp(stream: TcpStream, quic_port: u16) -> std::io::Result
 
 /// Periodically checks `adb devices` and configures `adb reverse tcp:<port> tcp:<port>`
 /// automatically whenever an Android device is plugged in with USB debugging enabled.
-pub async fn run_adb_reverse_watcher(relay_port: u16) {
+pub async fn run_adb_reverse_watcher(relay_port: u16, adb_active: Arc<AtomicBool>) {
     let Some(adb_bin) = find_adb_binary() else {
         tracing::info!(
-            "ADB binary not found in PATH or standard SDK folders; auto-forwarding disabled (manual `adb reverse tcp:{relay_port} tcp:{relay_port}` still works)"
+            "ADB binary not found in PATH or standard SDK folders; ADB auto-forwarding disabled (Direct USB AOA & manual adb reverse remain available)"
         );
         return;
     };
@@ -100,6 +102,7 @@ pub async fn run_adb_reverse_watcher(relay_port: u16) {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 let (ready, unauthorized) = parse_adb_devices(&stdout);
+                adb_active.store(!ready.is_empty(), Ordering::Relaxed);
 
                 for serial in &unauthorized {
                     if warned_unauthorized.insert(serial.clone()) {

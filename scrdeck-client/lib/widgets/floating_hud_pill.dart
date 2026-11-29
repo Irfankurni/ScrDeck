@@ -14,6 +14,7 @@ class FloatingHudPill extends StatefulWidget {
   final VoidCallback onToggleStylusMode;
   final VoidCallback onRotateOrientation;
   final VoidCallback onDisconnect;
+  final VoidCallback? onToggleHudVisibility;
   final bool isKeyboardVisible;
 
   const FloatingHudPill({
@@ -23,6 +24,7 @@ class FloatingHudPill extends StatefulWidget {
     required this.onToggleStylusMode,
     required this.onRotateOrientation,
     required this.onDisconnect,
+    this.onToggleHudVisibility,
     this.isKeyboardVisible = false,
   });
 
@@ -71,8 +73,10 @@ class _FloatingHudPillState extends State<FloatingHudPill> {
                 ),
               ],
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
               children: [
                 // Drag Grip Handle
                 const Icon(Icons.drag_indicator, size: 16, color: ScrDeckTheme.textDim),
@@ -113,6 +117,17 @@ class _FloatingHudPillState extends State<FloatingHudPill> {
                   const SizedBox(width: 4),
                 ],
 
+                // Hide HUD button (hides FPS bar & touch banner)
+                if (widget.onToggleHudVisibility != null) ...[
+                  _buildHudButton(
+                    icon: Icons.visibility_off_outlined,
+                    label: 'HIDE',
+                    isActive: false,
+                    onTap: widget.onToggleHudVisibility!,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+
                 // Disconnect — always shown
                 _buildHudButton(
                   icon: Icons.power_settings_new,
@@ -122,6 +137,7 @@ class _FloatingHudPillState extends State<FloatingHudPill> {
                   onTap: widget.onDisconnect,
                 ),
               ],
+            ),
             ),
           ),
         ),

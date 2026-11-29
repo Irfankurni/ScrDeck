@@ -36,11 +36,13 @@ mkdir -p \
   "$STAGE_DIR/usr/share/icons/hicolor/128x128/apps" \
   "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps" \
   "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps" \
-  "$STAGE_DIR/usr/lib/systemd/user"
+  "$STAGE_DIR/usr/lib/systemd/user" \
+  "$STAGE_DIR/usr/lib/udev/rules.d"
 
 install -m 0755 "$BIN_PATH" "$STAGE_DIR/usr/bin/scrdeck"
 install -m 0644 "$SCRIPT_DIR/scrdeck.desktop" "$STAGE_DIR/usr/share/applications/scrdeck.desktop"
 install -m 0644 "$SCRIPT_DIR/scrdeck.service" "$STAGE_DIR/usr/lib/systemd/user/scrdeck.service"
+install -m 0644 "$SCRIPT_DIR/70-scrdeck-usb.rules" "$STAGE_DIR/usr/lib/udev/rules.d/70-scrdeck-usb.rules"
 install -m 0644 "$HOST_DIR/icons/32x32.png" "$STAGE_DIR/usr/share/icons/hicolor/32x32/apps/scrdeck.png"
 install -m 0644 "$HOST_DIR/icons/128x128.png" "$STAGE_DIR/usr/share/icons/hicolor/128x128/apps/scrdeck.png"
 install -m 0644 "$HOST_DIR/icons/256x256.png" "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps/scrdeck.png"
@@ -72,6 +74,10 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules || true
+  udevadm trigger --subsystem-match=usb || true
 fi
 EOF
 chmod 0755 "$STAGE_DIR/DEBIAN/postinst"

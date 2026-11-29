@@ -8,6 +8,7 @@ pub mod session;
 pub mod settings;
 pub mod telemetry;
 pub mod tray;
+pub mod usb_aoa;
 pub mod usb_tunnel;
 #[cfg(target_os = "linux")]
 pub mod wayland_capture;

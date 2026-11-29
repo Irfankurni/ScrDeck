@@ -1,4 +1,4 @@
-use crate::settings::HostSettings;
+ use crate::settings::HostSettings;
 use crate::telemetry::TelemetryTracker;
 use scrdeck_core::clipboard::{ArboardClipboard, ClipboardManager};
 use scrdeck_core::input::{EnigoInputInjector, InputInjector};
@@ -310,6 +310,7 @@ pub async fn handle_client_session(
                 };
 
             let stream_start = Instant::now();
+            let mut tick_id = 0u64;
             let mut frame_id = 0u64;
             let mut encoded_frames_sent = 0u64;
             let mut next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
@@ -320,7 +321,7 @@ pub async fn handle_client_session(
                 }
 
                 // Periodically sync HostSettings without blocking the video thread
-                if frame_id % 10 == 0 {
+                if tick_id % 10 == 0 {
                     if let Ok(guard) = settings.try_read() {
                         let next_mode = if guard.input_only {
                             DisplayMode::InputOnly
@@ -357,6 +358,8 @@ pub async fn handle_client_session(
                                             );
                                             streamer = Some(s);
                                             encoded_frames_sent = 0;
+                                            // Leave a 1-ID gap so client detects encoder reset and flushes stale DPB
+                                            frame_id += 1;
                                         }
                                         Err(e) => {
                                             tracing::error!("Failed switching display pipeline: {e}");
@@ -387,17 +390,17 @@ pub async fn handle_client_session(
 
                 let Some(ref mut active_streamer) = streamer else {
                     std::thread::sleep(Duration::from_millis(50));
-                    frame_id += 1;
+                    tick_id += 1;
                     next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
                     continue;
                 };
 
                 let frame_interval = Duration::from_micros(1_000_000 / active_fps as u64);
-                frame_id += 1;
+                tick_id += 1;
 
                 // Force keyframe on initial encoded frames and every 2 seconds
                 let force_keyframe =
-                    encoded_frames_sent < 3 || frame_id % (active_fps as u64 * 2) == 0;
+                    encoded_frames_sent < 3 || tick_id % (active_fps as u64 * 2) == 0;
                 let elapsed_stream = stream_start.elapsed();
                 let pts_us = elapsed_stream.as_micros() as u64;
                 let ts_ms = elapsed_stream.as_millis() as u64;
@@ -407,6 +410,11 @@ pub async fn handle_client_session(
                 match active_streamer.capture_and_encode(force_keyframe, ts_ms) {
                     Ok(encoded) => {
                         if !encoded.data.is_empty() {
+                            if encoded_frames_sent == 0 && !encoded.is_keyframe {
+                                tracing::debug!("Waiting for initial keyframe after pipeline init");
+                                continue;
+                            }
+                            frame_id += 1;
                             let byte_size = encoded.data.len();
                             let frame_type = if encoded.is_keyframe {
                                 FrameType::KeyFrame
@@ -432,8 +440,13 @@ pub async fn handle_client_session(
                                     tracing::trace!("Datagram send chunk error: {e}");
                                     send_failed = true;
                                 }
-                                // Micro-pace only large keyframe bursts so normal P-frames stay < 1ms
-                                if total_chunks > 16 && (idx + 1) % 16 == 0 {
+                                // Pace large IDR keyframe bursts so zero chunks drop across mode switches
+                                if frame_type == FrameType::KeyFrame
+                                    && total_chunks > 8
+                                    && (idx + 1) % 4 == 0
+                                {
+                                    std::thread::sleep(Duration::from_micros(300));
+                                } else if total_chunks > 16 && (idx + 1) % 16 == 0 {
                                     std::thread::sleep(Duration::from_micros(80));
                                 }
                             }

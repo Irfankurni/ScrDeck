@@ -12,18 +12,38 @@ pub struct PairingInfo {
     pub qr_svg: String,
 }
 
+/// Percent-encodes query parameter characters so host names with spaces/symbols stay valid URIs.
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push_str("%20"),
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// Generates pairing information including LAN IP, 6-digit PIN, and an SVG QR code
 pub fn generate_pairing_info(port: u16, host_name: &str) -> PairingInfo {
     let local_ip = get_local_ip().unwrap_or_else(|| "127.0.0.1".to_string());
     let pin = generate_pin();
-    let uri = format!("scrdeck://connect?ip={local_ip}&port={port}&pin={pin}&name={host_name}");
+    let encoded_name = url_encode_component(host_name);
+    let uri = format!("scrdeck://connect?ip={local_ip}&port={port}&pin={pin}&name={encoded_name}");
 
     let qr_svg = match QrCode::new(uri.as_bytes()) {
         Ok(code) => code
             .render::<svg::Color>()
-            .min_dimensions(200, 200)
-            .dark_color(svg::Color("#6366f1")) // Indigo/Purple accent
-            .light_color(svg::Color("#0f172a")) // Dark Slate background
+            .min_dimensions(220, 220)
+            .quiet_zone(true)
+            .dark_color(svg::Color("#090d16"))
+            .light_color(svg::Color("#ffffff"))
             .build(),
         Err(_) => String::new(),
     };
@@ -75,4 +95,20 @@ fn get_local_ip() -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pairing_info_qr_high_contrast_and_uri_encoding() {
+        let info = generate_pairing_info(7878, "My Linux PC");
+        assert_eq!(info.port, 7878);
+        assert_eq!(info.pin.len(), 6);
+        assert!(info.uri.starts_with("scrdeck://connect?ip="));
+        assert!(info.uri.contains("name=My%20Linux%20PC"));
+        assert!(info.qr_svg.contains("#ffffff"));
+        assert!(info.qr_svg.contains("#090d16"));
+    }
 }

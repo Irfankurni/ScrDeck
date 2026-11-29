@@ -1,265 +1,394 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en" data-theme="auto">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ScrDeck</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="window-frame">
-    <!-- Hardware Header -->
-    <header class="hw-header">
-      <div class="brand">
-        <span class="brand-bolt">⚡</span>
-        <span class="brand-title">SCRDECK</span>
-        <span class="brand-tag">CORE v0.1</span>
+  <div class="desktop-shell">
+    <!-- Left Navigation & Host Status Rail -->
+    <aside class="sidebar">
+      <div class="sidebar-brand" data-tauri-drag-region>
+        <div class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 256 256" fill="none" aria-hidden="true">
+            <rect x="34" y="46" width="132" height="94" rx="14" stroke="#F59E0B" stroke-width="18"/>
+            <rect x="106" y="102" width="116" height="106" rx="16" fill="#0B0F17" stroke="#22D3EE" stroke-width="18"/>
+            <circle cx="164" cy="184" r="8" fill="#22D3EE"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <span class="brand-title">ScrDeck</span>
+          <span class="brand-version">Host v0.1.0</span>
+        </div>
       </div>
-      <div class="hw-status-pill" id="hostStatusPill" title="Host Server Engine Status">
-        <span class="hw-led" id="statusLed"></span>
-        <span class="hw-status-text" id="statusText">ACTIVE :7878</span>
+
+      <div class="sidebar-status-box">
+        <div class="hw-status-pill" id="hostStatusPill">
+          <span class="hw-led" id="statusLed"></span>
+          <span class="hw-status-text" id="statusText">STANDBY</span>
+        </div>
+        <div class="sidebar-client-summary">
+          <div class="sidebar-client-name" id="sidebarClientName">No client connected</div>
+          <div class="sidebar-client-link" id="sidebarConnType">STANDBY</div>
+        </div>
       </div>
-    </header>
 
-    <!-- Tactile Segmented Navigation Bar -->
-    <nav class="nav-segment">
-      <button class="nav-tab-btn active" data-tab="tab-status" id="tabBtnStatus">
-        <span class="tab-index">01</span> STATUS
-      </button>
-      <button class="nav-tab-btn" data-tab="tab-pair" id="tabBtnPair">
-        <span class="tab-index">02</span> PAIR
-      </button>
-      <button class="nav-tab-btn" data-tab="tab-config" id="tabBtnConfig">
-        <span class="tab-index">03</span> CONFIG
-      </button>
-    </nav>
+      <nav class="sidebar-nav" aria-label="Host sections">
+        <button class="nav-item active" data-view="view-overview" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-view="view-pairing" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7"></rect>
+            <rect x="14" y="3" width="7" height="7"></rect>
+            <rect x="3" y="14" width="7" height="7"></rect>
+            <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6"></path>
+          </svg>
+          <span>Pairing &amp; Peers</span>
+        </button>
+        <button class="nav-item" data-view="view-stream" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+          </svg>
+          <span>Stream &amp; Input</span>
+        </button>
+        <button class="nav-item" data-view="view-clipboard" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+            <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+          </svg>
+          <span>Clipboard</span>
+        </button>
+      </nav>
 
-    <!-- Main Views Container -->
-    <main class="views-viewport">
-      
-      <!-- ================= TAB 1: STATUS & TELEMETRY ================= -->
-      <section id="tab-status" class="view-panel active">
-        <!-- Connected Device Card -->
-        <div class="hw-card device-card">
-          <div class="card-meta">
-            <span class="meta-label">CONNECTED CLIENT</span>
-            <span class="hw-badge hw-badge-wifi inactive" id="connTypeBadge">STANDBY</span>
-          </div>
-          <div class="device-row">
-            <div class="device-icon-box">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
-                <line x1="12" y1="18" x2="12.01" y2="18"></line>
+      <div class="sidebar-footer">
+        <div class="sidebar-spec">QUIC • AES-128-GCM</div>
+        <div class="sidebar-ram" id="footerRam">HOST RAM: 24.2 MB</div>
+      </div>
+    </aside>
+
+    <!-- Right Workspace Stage -->
+    <div class="workspace">
+      <header class="workspace-header" data-tauri-drag-region>
+        <div class="header-title-group" data-tauri-drag-region>
+          <h1 class="workspace-title" id="workspaceTitle" data-tauri-drag-region>Overview</h1>
+          <span class="workspace-subtitle" id="workspaceSubtitle" data-tauri-drag-region>Live display pipeline, quick-pair QR, and peer status</span>
+        </div>
+        <div class="header-actions">
+          <button class="theme-toggle-btn" id="btnThemeToggle" type="button" title="Cycle appearance theme (Auto / Dark / Light)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            <span id="themeLabel">Theme: Auto</span>
+          </button>
+
+          <div class="window-controls" role="group" aria-label="Window controls">
+            <button class="win-btn" id="btnWinMinimize" type="button" title="Minimize">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                <line x1="2" y1="6" x2="10" y2="6"></line>
               </svg>
-            </div>
-            <div class="device-info">
-              <div class="device-title" id="clientName">NO CLIENT CONNECTED</div>
-              <div class="device-sub" id="clientSub">Waiting for pairing / connection...</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Telemetry 3-Slot Micro Readouts -->
-        <div class="telemetry-grid">
-          <div class="telemetry-slot">
-            <div class="telem-header">
-              <span class="telem-title">FRAMERATE</span>
-              <span class="telem-sub">TARGET</span>
-            </div>
-            <div class="telem-value-group">
-              <span class="telem-val" id="telemFps">60.0</span>
-              <span class="telem-unit">FPS</span>
-            </div>
-          </div>
-
-          <div class="telemetry-slot">
-            <div class="telem-header">
-              <span class="telem-title">LATENCY</span>
-              <span class="telem-sub">RTT</span>
-            </div>
-            <div class="telem-value-group">
-              <span class="telem-val" id="telemLatency">12.4</span>
-              <span class="telem-unit">ms</span>
-            </div>
-          </div>
-
-          <div class="telemetry-slot">
-            <div class="telem-header">
-              <span class="telem-title">BITRATE</span>
-              <span class="telem-sub">ENCODE</span>
-            </div>
-            <div class="telem-value-group">
-              <span class="telem-val" id="telemBitrate">15.0</span>
-              <span class="telem-unit">Mb/s</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Display Mode Selector (Extend, Mirror, Input-Only) -->
-        <div class="hw-control-group">
-          <span class="control-label">DISPLAY PIPELINE MODE</span>
-          <div class="segmented-modes" id="modeSelector">
-            <button class="mode-btn active" data-mode="extend" id="btnModeExtend">
-              <span class="mode-code">EXT</span>
-              <span class="mode-name">EXTEND</span>
             </button>
-            <button class="mode-btn" data-mode="mirror" id="btnModeMirror">
-              <span class="mode-code">MIR</span>
-              <span class="mode-name">MIRROR</span>
+            <button class="win-btn" id="btnWinMaximize" type="button" title="Maximize / Restore">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1"></rect>
+              </svg>
             </button>
-            <button class="mode-btn" data-mode="input" id="btnModeInput">
-              <span class="mode-code">HID</span>
-              <span class="mode-name">INPUT-ONLY</span>
+            <button class="win-btn win-btn-close" id="btnWinClose" type="button" title="Hide to Tray">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                <line x1="2.5" y1="2.5" x2="9.5" y2="9.5"></line>
+                <line x1="9.5" y1="2.5" x2="2.5" y2="9.5"></line>
+              </svg>
             </button>
           </div>
         </div>
+      </header>
 
-        <!-- Discovered LAN Devices Mini Section -->
-        <div class="hw-card mini-discovery">
-          <div class="discovery-header">
-            <span class="meta-label">LAN PEERS (mDNS)</span>
-            <button class="btn-micro" id="btnScanRefresh" title="Scan local network">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-              SCAN
-            </button>
-          </div>
-          <div class="peer-list" id="peerList">
-            <div class="peer-item">
-              <span class="peer-dot" style="background:var(--border-active);"></span>
-              <span class="peer-name" style="color:var(--text-muted);">No LAN peers detected. Click SCAN to discover.</span>
+      <main class="workspace-viewport">
+        <!-- VIEW 1: OVERVIEW -->
+        <section id="view-overview" class="view-panel active">
+          <div class="overview-grid">
+            <!-- Left Column: Active Session + Mode Switcher + Telemetry -->
+            <div class="overview-main-col">
+              <div class="hw-card session-card">
+                <div class="card-header-row">
+                  <span class="card-title">Active Session</span>
+                  <span class="hw-badge hw-badge-wifi inactive" id="connTypeBadge">STANDBY</span>
+                </div>
+                <div class="device-row">
+                  <div class="device-icon-box">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
+                      <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                    </svg>
+                  </div>
+                  <div class="device-info">
+                    <div class="device-title" id="clientName">No Client Connected</div>
+                    <div class="device-sub" id="clientSub">Waiting for connection on port 7878...</div>
+                  </div>
+                </div>
+
+                <div class="mode-section">
+                  <span class="control-label">Display Mode</span>
+                  <div class="segmented-modes" id="modeSelector">
+                    <button class="mode-btn active" data-mode="extend" type="button">
+                      <span class="mode-code">EXT</span>
+                      <span class="mode-name">Extend</span>
+                    </button>
+                    <button class="mode-btn" data-mode="mirror" type="button">
+                      <span class="mode-code">MIR</span>
+                      <span class="mode-name">Mirror</span>
+                    </button>
+                    <button class="mode-btn" data-mode="input" type="button">
+                      <span class="mode-code">INP</span>
+                      <span class="mode-name">Input-Only</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Live Telemetry -->
+              <div class="hw-card">
+                <div class="card-header-row">
+                  <span class="card-title">Live Telemetry</span>
+                  <span class="card-meta-mono">1 Hz poll</span>
+                </div>
+                <div class="telemetry-grid">
+                  <div class="telemetry-slot">
+                    <div class="telem-header">
+                      <span class="telem-title">FPS</span>
+                      <span class="telem-sub">Enc</span>
+                    </div>
+                    <div class="telem-value-group">
+                      <span class="telem-val" id="telemFps">0.0</span>
+                      <span class="telem-unit">fps</span>
+                    </div>
+                  </div>
+                  <div class="telemetry-slot">
+                    <div class="telem-header">
+                      <span class="telem-title">RTT</span>
+                      <span class="telem-sub">QUIC</span>
+                    </div>
+                    <div class="telem-value-group">
+                      <span class="telem-val" id="telemLatency">--</span>
+                      <span class="telem-unit">ms</span>
+                    </div>
+                  </div>
+                  <div class="telemetry-slot">
+                    <div class="telem-header">
+                      <span class="telem-title">BITRATE</span>
+                      <span class="telem-sub">Link</span>
+                    </div>
+                    <div class="telem-value-group">
+                      <span class="telem-val" id="telemBitrate">0.0</span>
+                      <span class="telem-unit">Mb/s</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Discovered Peers -->
+              <div class="hw-card">
+                <div class="card-header-row">
+                  <span class="card-title">Discovered Peers (mDNS)</span>
+                  <button class="btn-micro" id="btnScanRefresh" type="button" title="Scan Local LAN">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="23 4 23 10 17 10"></polyline>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                    <span>Scan LAN</span>
+                  </button>
+                </div>
+                <div class="peer-list" id="peerList">
+                  <div class="peer-item">
+                    <span class="peer-name muted-text">Click Scan LAN to detect peers on local network.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column: Quick-Pair QR Card -->
+            <div class="overview-side-col">
+              <div class="hw-card quick-pair-card">
+                <div class="card-header-row">
+                  <span class="card-title">Quick Pair</span>
+                  <span class="pin-valid-tag" id="overviewPairingCountdown">Rotates 03:00</span>
+                </div>
+                <div class="qr-stage">
+                  <div class="qr-code-area" id="overviewQrContainer">
+                    <div class="qr-loading">Generating QR...</div>
+                  </div>
+                </div>
+                <p class="qr-instruction">Scan from ScrDeck Mobile on the same Wi-Fi network.</p>
+
+                <div class="endpoint-box">
+                  <div class="endpoint-meta">
+                    <span class="info-tag">Host Endpoint</span>
+                    <button class="copy-pill-btn" id="btnCopyEndpointOverview" type="button">
+                      <span id="copyEndpointTextOverview">Copy</span>
+                    </button>
+                  </div>
+                  <div class="endpoint-mono" id="overviewHostAddress">127.0.0.1:7878</div>
+                </div>
+
+                <div class="pin-box">
+                  <span class="info-tag">Pairing PIN</span>
+                  <div class="pin-digit-group compact" id="overviewPinDisplay">
+                    <span class="pin-cell">-</span>
+                    <span class="pin-cell">-</span>
+                    <span class="pin-cell">-</span>
+                    <span class="pin-cell">-</span>
+                    <span class="pin-cell">-</span>
+                    <span class="pin-cell">-</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- ================= TAB 2: QUICK PAIRING ================= -->
-      <section id="tab-pair" class="view-panel">
-        <div class="pairing-container">
-          <!-- Precision Corner-Marked QR Frame -->
-          <div class="qr-bracket-box">
-            <span class="bracket-tl">┌</span>
-            <span class="bracket-tr">┐</span>
-            <span class="bracket-bl">└</span>
-            <span class="bracket-br">┘</span>
-            <div class="qr-code-area" id="qrContainer">
-              <!-- Rendered SVG inserted by JS -->
-              <div class="qr-loading">GENERATING QR...</div>
+        <!-- VIEW 2: PAIRING & PEERS -->
+        <section id="view-pairing" class="view-panel">
+          <div class="pairing-grid">
+            <div class="hw-card pairing-qr-card">
+              <div class="card-header-row">
+                <span class="card-title">QR Code Pairing</span>
+                <span class="pin-valid-tag">LAN Ready</span>
+              </div>
+              <div class="qr-stage large">
+                <div class="qr-code-area large" id="qrContainer">
+                  <div class="qr-loading">Generating QR...</div>
+                </div>
+              </div>
+              <p class="qr-instruction">Open ScrDeck on Android or iPadOS and tap the QR scanner icon.</p>
+            </div>
+
+            <div class="pairing-details-col">
+              <div class="hw-card">
+                <div class="card-header-row">
+                  <span class="card-title">Host Endpoint</span>
+                  <button class="copy-pill-btn" id="btnCopyEndpoint" type="button">
+                    <span id="copyEndpointText">Copy</span>
+                  </button>
+                </div>
+                <div class="endpoint-mono" id="hostAddress">127.0.0.1:7878</div>
+              </div>
+
+              <div class="hw-card">
+                <div class="card-header-row">
+                  <span class="card-title">6-Digit Session PIN</span>
+                  <span class="pin-valid-tag" id="pairingCountdown">Rotates 03:00</span>
+                </div>
+                <div class="pin-digit-group" id="pinDisplay">
+                  <span class="pin-cell">-</span>
+                  <span class="pin-cell">-</span>
+                  <span class="pin-cell">-</span>
+                  <span class="pin-cell">-</span>
+                  <span class="pin-cell">-</span>
+                  <span class="pin-cell">-</span>
+                </div>
+              </div>
+
+              <div class="hw-card">
+                <div class="card-header-row">
+                  <span class="card-title">Direct USB Transport</span>
+                  <span class="hw-badge hw-badge-usb">AOA + ADB</span>
+                </div>
+                <p class="setting-desc">Plug in via USB cable for zero-config Direct USB AOA (no USB debugging required) or automatic ADB reverse.</p>
+              </div>
             </div>
           </div>
+        </section>
 
-          <p class="qr-instruction">Scan with iPad / Android ScrDeck Client camera</p>
+        <!-- VIEW 3: STREAM & INPUT -->
+        <section id="view-stream" class="view-panel">
+          <div class="settings-grid">
+            <div class="hw-card config-subcard">
+              <div class="card-header-row">
+                <span class="card-title">Target Frame Rate</span>
+                <span class="config-current-badge" id="fpsCurrentBadge">60 FPS</span>
+              </div>
+              <p class="setting-desc">Controls capture pacing and hardware encoder output cadence.</p>
+              <div class="preset-pill-group" id="fpsGroup">
+                <button class="preset-pill" data-fps="30" type="button">30</button>
+                <button class="preset-pill active" data-fps="60" type="button">60</button>
+                <button class="preset-pill" data-fps="90" type="button">90</button>
+                <button class="preset-pill" data-fps="120" type="button">120</button>
+              </div>
+            </div>
 
-          <!-- Host IP:Port Monospace Box -->
-          <div class="hw-info-card">
-            <div class="info-top">
-              <span class="info-tag">HOST ENDPOINT</span>
-              <button class="copy-pill-btn" id="btnCopyEndpoint">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                <span id="copyEndpointText">COPY</span>
+            <div class="hw-card config-subcard">
+              <div class="card-header-row">
+                <span class="card-title">Max Video Bitrate</span>
+                <span class="config-current-badge mono-badge" id="bitrateValue">15 Mbps</span>
+              </div>
+              <p class="setting-desc">Higher bitrate sharpens text clarity; lower bitrate reduces Wi-Fi congestion.</p>
+              <div class="slider-wrapper">
+                <input type="range" id="bitrateSlider" min="2" max="50" value="15" class="hw-range-slider">
+                <div class="slider-marks">
+                  <span>2M</span>
+                  <span>15M</span>
+                  <span>30M</span>
+                  <span>50M</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hw-card switch-row-card span-two">
+              <div class="switch-text-group">
+                <div class="switch-title">Input-Only Mode</div>
+                <div class="switch-desc">Turn off video stream capture and encoding. Keep touchpad &amp; keyboard active with near-zero CPU.</div>
+              </div>
+              <label class="hw-switch">
+                <input type="checkbox" id="toggleInputOnly">
+                <span class="hw-slider"></span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: CLIPBOARD -->
+        <section id="view-clipboard" class="view-panel">
+          <div class="hw-card clipboard-card">
+            <div class="card-header-row">
+              <div class="switch-text-group">
+                <span class="card-title">Universal Clipboard Sync</span>
+                <span class="setting-desc">Automatically mirror copied text between desktop host and connected mobile device.</span>
+              </div>
+              <label class="hw-switch">
+                <input type="checkbox" id="toggleClipboard" checked>
+                <span class="hw-slider"></span>
+              </label>
+            </div>
+
+            <div class="clip-actions-row">
+              <button class="privacy-btn" id="btnPrivacyMute" type="button">
+                <span id="privacyMuteLabel">Pause Privacy</span>
               </button>
+              <span class="clip-status-indicator" id="clipSyncStatus">SYNC ON</span>
             </div>
-            <div class="endpoint-mono" id="hostAddress">192.168.1.10:7878</div>
-          </div>
 
-          <!-- 6-Digit Segmented Security PIN Display -->
-          <div class="hw-info-card">
-            <div class="info-top">
-              <span class="info-tag">6-DIGIT VERIFICATION PIN</span>
-              <span class="pin-valid-tag">ACTIVE SESSION</span>
-            </div>
-            <div class="pin-digit-group" id="pinDisplay">
-              <span class="pin-cell">8</span>
-              <span class="pin-cell">4</span>
-              <span class="pin-cell">9</span>
-              <span class="pin-cell">2</span>
-              <span class="pin-cell">0</span>
-              <span class="pin-cell">1</span>
+            <div class="clip-snippet-box">
+              <div class="snippet-header">
+                <span class="snippet-tag">Live Sync Buffer</span>
+                <span class="snippet-time" id="clipTime">Idle</span>
+              </div>
+              <div class="snippet-text" id="clipSnippet">Waiting for clipboard sync activity...</div>
             </div>
           </div>
-        </div>
-      </section>
-
-      <!-- ================= TAB 3: CLIPBOARD & SETTINGS ================= -->
-      <section id="tab-config" class="view-panel">
-        <!-- Universal Clipboard Section -->
-        <div class="hw-card clipboard-card">
-          <div class="card-meta">
-            <span class="meta-label">UNIVERSAL CLIPBOARD</span>
-            <label class="hw-switch" title="Toggle Universal Clipboard Sync">
-              <input type="checkbox" id="toggleClipboard" checked>
-              <span class="hw-slider"></span>
-            </label>
-          </div>
-          
-          <div class="clip-actions-row">
-            <button class="privacy-btn" id="btnPrivacyMute" title="Pause syncing sensitive contents">
-              <span class="privacy-icon" id="privacyIcon">🔕</span>
-              <span id="privacyMuteLabel">PAUSE PRIVACY</span>
-            </button>
-            <span class="clip-status-indicator" id="clipSyncStatus">● SYNC ON</span>
-          </div>
-
-          <!-- Last Copied Snippet Box -->
-          <div class="clip-snippet-box">
-            <div class="snippet-header">
-              <span class="snippet-tag">LAST SYNCED SNIPPET</span>
-              <span class="snippet-time" id="clipTime">2s ago</span>
-            </div>
-            <div class="snippet-text" id="clipSnippet">https://github.com/rust-lang/rust</div>
-          </div>
-        </div>
-
-        <!-- Streaming FPS Presets -->
-        <div class="hw-card config-subcard">
-          <div class="config-header">
-            <span class="meta-label">TARGET FRAMERATE</span>
-            <span class="config-current-badge" id="fpsCurrentBadge">60 FPS</span>
-          </div>
-          <div class="preset-pill-group" id="fpsGroup">
-            <button class="preset-pill" data-fps="30">30</button>
-            <button class="preset-pill active" data-fps="60">60</button>
-            <button class="preset-pill" data-fps="90">90</button>
-            <button class="preset-pill" data-fps="120">120</button>
-          </div>
-        </div>
-
-        <!-- Streaming Bitrate Slider -->
-        <div class="hw-card config-subcard">
-          <div class="config-header">
-            <span class="meta-label">STREAMING BITRATE</span>
-            <span class="config-current-badge mono-badge" id="bitrateValue">15 Mbps</span>
-          </div>
-          <div class="slider-wrapper">
-            <input type="range" id="bitrateSlider" min="5" max="50" value="15" step="1" class="hw-range-slider">
-            <div class="slider-marks">
-              <span>5M</span>
-              <span>15M</span>
-              <span>30M</span>
-              <span>50M</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Input-Only Mode Toggle -->
-        <div class="hw-card switch-row-card">
-          <div class="switch-text-group">
-            <div class="switch-title">INPUT-ONLY MODE</div>
-            <div class="switch-desc">Turn off display stream. Trackpad & keyboard only.</div>
-          </div>
-          <label class="hw-switch">
-            <input type="checkbox" id="toggleInputOnly">
-            <span class="hw-slider"></span>
-          </label>
-        </div>
-      </section>
-
-    </main>
-
-    <!-- Technical Micro Footer -->
-    <footer class="hw-footer">
-      <div class="footer-item">QUIC • AES-128-GCM</div>
-      <div class="footer-item footer-ram" id="footerRam">HOST RAM: 24.2 MB</div>
-    </footer>
+        </section>
+      </main>
+    </div>
   </div>
 
   <script src="app.js"></script>

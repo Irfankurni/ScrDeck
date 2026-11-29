@@ -40,6 +40,8 @@ class MediaCodecVideoDecoder(
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private val isRunning = AtomicBoolean(false)
+    private val awaitingCleanKeyframe = AtomicBoolean(true)
+    private val flushBeforeNextKeyframe = AtomicBoolean(false)
     private var telemetryThread: Thread? = null
 
     // Telemetry tracking (shared between decode thread and telemetry thread)
@@ -83,11 +85,37 @@ class MediaCodecVideoDecoder(
     }
 
     /**
+     * Drops unreferenced delta frames until a clean IDR keyframe arrives, optionally
+     * flushing stale reference buffers (e.g. when switching Mirror <-> Extend).
+     */
+    fun requestKeyframeSync(flushDecoder: Boolean = true) {
+        awaitingCleanKeyframe.set(true)
+        if (flushDecoder) {
+            flushBeforeNextKeyframe.set(true)
+        }
+    }
+
+    /**
      * Feeds raw H.264 Annex-B NAL unit sample directly into MediaCodec input buffer
      */
     fun feedSample(data: ByteArray, isKeyframe: Boolean, ptsUs: Long = SystemClock.elapsedRealtimeNanos() / 1000) {
         val activeCodec = codec ?: return
         if (!isRunning.get() || data.isEmpty()) return
+
+        if (awaitingCleanKeyframe.get()) {
+            if (!isKeyframe) {
+                return
+            }
+            if (flushBeforeNextKeyframe.compareAndSet(true, false)) {
+                try {
+                    drainOutput(activeCodec)
+                    activeCodec.flush()
+                } catch (e: Exception) {
+                    Log.w(TAG, "MediaCodec flush on keyframe failed: ${e.message}")
+                }
+            }
+            awaitingCleanKeyframe.set(false)
+        }
 
         try {
             drainOutput(activeCodec)
