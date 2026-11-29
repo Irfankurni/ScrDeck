@@ -1,0 +1,93 @@
+name: Release ScrDeck Host
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libasound2-dev libx11-dev libxtst-dev libxdo-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
+            nasm desktop-file-utils
+      - name: Run workspace tests (GUI + headless build check)
+        run: |
+          cargo test --workspace
+          cargo check -p scrdeck-host --no-default-features
+          desktop-file-validate crates/scrdeck-host/packaging/linux/scrdeck.desktop
+
+  package-desktop:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            target: ""
+            os: linux
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            os: windows
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            os: macos
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux Tauri & packaging dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libasound2-dev libx11-dev libxtst-dev libxdo-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
+            nasm dpkg
+
+      - name: Install NASM on Windows
+        if: matrix.os == 'windows'
+        run: choco install nasm -y && echo "C:\Program Files\NASM" >> $GITHUB_PATH
+
+      - name: Build Tauri desktop installers (.deb / .AppImage / .msi / .exe / .dmg)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: crates/scrdeck-host
+          args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
+
+      - name: Upload Linux headless CLI archive
+        if: matrix.os == 'linux'
+        run: |
+          cargo build --release -p scrdeck-host --no-default-features
+          tar -czf scrdeck-host-linux-x86_64-headless.tar.gz -C target/release scrdeck
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrdeck-host-${{ matrix.os }}
+          path: |
+            target/**/bundle/deb/*.deb
+            target/**/bundle/appimage/*.AppImage
+            target/**/bundle/msi/*.msi
+            target/**/bundle/nsis/*.exe
+            target/**/bundle/dmg/*.dmg
+            scrdeck-host-linux-x86_64-headless.tar.gz
+          if-no-files-found: warn

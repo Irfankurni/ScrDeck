@@ -1,7 +1,7 @@
 use scrdeck_core::protocol::{
-    ButtonState, ClipboardPacket, DeviceRole, FrameType, HandshakeRequest, HandshakeResponse,
-    InputPacket, KeyModifiers, MouseButton, VideoChunkPacket, VideoCodec, VideoFrameAssembler,
-    PROTOCOL_VERSION,
+    ButtonState, ClipboardPacket, DeviceRole, DisplayMode, FrameType, HandshakeRequest,
+    HandshakeResponse, InputPacket, KeyModifiers, MouseButton, VideoChunkPacket, VideoCodec,
+    VideoFrameAssembler, PROTOCOL_VERSION,
 };
 use scrdeck_core::transport::{DualChannelConnection, QuicClient, QuicServer};
 use std::time::Duration;
@@ -138,6 +138,7 @@ async fn test_quic_dual_channel_loopback() {
         screen_width: 1920,
         screen_height: 1080,
         scale_factor: 2.0,
+        display_mode: DisplayMode::Extend,
     };
 
     DualChannelConnection::send_handshake_request(&mut hs_send, &req)

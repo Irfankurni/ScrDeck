@@ -25,16 +25,17 @@ tokio = { version = "1.43", features = ["full"] }
 mdns-sd = "0.13"
 flume = "0.11"
 
-# OS Level Clipboard & Input
-arboard = "3.7"
-enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
-
 # Error Handling & Logging
 thiserror = "2.0"
 tracing = "0.1"
 
 # UniFFI for Android & iPadOS Bindings
 uniffi = { version = "0.28", features = ["tokio", "cli"] }
+
+# OS Level Clipboard & Input (Desktop Host only)
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+arboard = "3.7"
+enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"

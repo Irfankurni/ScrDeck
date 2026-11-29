@@ -1,4 +1,6 @@
-use crate::error::{Error, Result};
+#[allow(unused_imports)]
+use crate::error::Error;
+use crate::error::Result;
 use std::sync::{Arc, Mutex};
 
 /// Trait abstracting OS clipboard operations
@@ -7,11 +9,13 @@ pub trait ClipboardBackend: Send + Sync {
     fn set_text(&mut self, text: &str) -> Result<()>;
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 /// Real OS Clipboard backend using `arboard`
 pub struct ArboardClipboard {
     inner: Option<arboard::Clipboard>,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ArboardClipboard {
     /// Creates a new ArboardClipboard, attempting to connect to OS clipboard
     pub fn new() -> Self {
@@ -25,12 +29,14 @@ impl ArboardClipboard {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Default for ArboardClipboard {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ClipboardBackend for ArboardClipboard {
     fn get_text(&mut self) -> Result<String> {
         let cb = self

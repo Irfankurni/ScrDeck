@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../models/host_device.dart';
 import '../models/telemetry_metrics.dart';
 import '../services/native_bridge.dart';
+import '../services/hid_keymap.dart';
 import '../theme/scrdeck_theme.dart';
 import '../widgets/floating_hud_pill.dart';
 import '../widgets/virtual_keyboard_deck.dart';
@@ -35,14 +36,15 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
   StreamSubscription? _telemetrySub;
   StreamSubscription? _clipboardSub;
   bool isKeyboardVisible = false;
+  bool isStreamOverlayVisible = true;
   String lastClipboard = 'https://github.com/rust-lang/rust';
   String lastTouchEvent = 'TOUCH ACTIVE • WAITING INPUT';
 
   @override
   void initState() {
     super.initState();
-    // Hide system status & navigation bars for immersive fullscreen display
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    NativeBridge.instance.setKeepScreenOn(true);
 
     telemetry = ClientTelemetry(
       fps: 60.0,
@@ -50,6 +52,11 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
       bitrateMbps: 15.0,
       inputMode: StreamInputMode.touch,
     );
+
+    // ── Fix #1: initDecoder owned here, not on the pairing screen ─────────
+    // The texture ID is set before the first real build via setState(), which
+    // guarantees Texture(textureId) is inserted into the widget tree correctly.
+    _initVideoDecoder();
 
     // Listen to real hardware decoder telemetry stream
     _telemetrySub = NativeBridge.instance.telemetryStream.listen((t) {
@@ -60,6 +67,9 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
           isOrientationLocked: telemetry.isOrientationLocked,
           rotationDegrees: telemetry.rotationDegrees,
         );
+        if (t.framesDecoded > 0) {
+          isStreamOverlayVisible = false;
+        }
       });
     });
 
@@ -68,19 +78,21 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
       if (!mounted || text.isEmpty) return;
       setState(() {
         lastClipboard = text;
-        lastTouchEvent = 'CLIPBOARD SYNCED: ${text.length > 20 ? "${text.substring(0, 20)}..." : text}';
+        lastTouchEvent =
+            'CLIPBOARD SYNCED: ${text.length > 20 ? "${text.substring(0, 20)}..." : text}';
       });
     });
 
     // Fallback simulation timer when hardware decoder stream is idle
     telemetryTimer = Timer.periodic(const Duration(milliseconds: 1000), (timer) {
       if (!mounted) return;
-      if (NativeBridge.instance.activeTextureId == null || NativeBridge.instance.activeTextureId == 0) {
+      if (NativeBridge.instance.activeTextureId == null ||
+          NativeBridge.instance.activeTextureId! < 0) {
         setState(() {
           final jitterFps = 60.0 + (timer.tick % 3 == 0 ? 0.2 : -0.1);
-          final jitterLatency = (widget.host.isUsbDirect ? 4.0 : 12.0) + (timer.tick % 4 == 0 ? 0.6 : -0.3);
+          final jitterLatency =
+              (widget.host.isUsbDirect ? 4.0 : 12.0) + (timer.tick % 4 == 0 ? 0.6 : -0.3);
           final jitterBitrate = 15.0 + (timer.tick % 2 == 0 ? 0.4 : -0.2);
-
           telemetry = telemetry.copyWith(
             fps: jitterFps,
             latencyMs: jitterLatency,
@@ -92,11 +104,32 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
     });
   }
 
+  /// Initializes the native hardware video decoder and triggers a rebuild
+  /// once the texture ID is available, so Texture() is inserted immediately.
+  Future<void> _initVideoDecoder() async {
+    if (!NativeBridge.instance.hasValidTexture) {
+      await NativeBridge.instance.initDecoder(width: 1920, height: 1080);
+    }
+    if (mounted) {
+      setState(() {
+        // Texture ID is now valid — _buildVideoStreamCanvas() will render it
+        isStreamOverlayVisible = true;
+      });
+      // Auto-dismiss overlay after 2.5 s handshake window
+      Future.delayed(const Duration(milliseconds: 2500), () {
+        if (mounted && isStreamOverlayVisible) {
+          setState(() => isStreamOverlayVisible = false);
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
     telemetryTimer?.cancel();
     _telemetrySub?.cancel();
     _clipboardSub?.cancel();
+    NativeBridge.instance.setKeepScreenOn(false);
     NativeBridge.instance.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -140,7 +173,8 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
         ),
         title: Text(
           'DISCONNECT DISPLAY SESSION?',
-          style: ScrDeckTheme.monoStyle(color: ScrDeckTheme.rose, fontSize: 13, fontWeight: FontWeight.w700),
+          style: ScrDeckTheme.monoStyle(
+              color: ScrDeckTheme.rose, fontSize: 13, fontWeight: FontWeight.w700),
         ),
         content: Text(
           'Ending streaming session with ${widget.host.name}. The virtual display on your host will be detached.',
@@ -157,11 +191,31 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
               Navigator.pop(ctx);
               Navigator.pop(context);
             },
-            child: Text('DISCONNECT', style: ScrDeckTheme.monoStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            child: Text('DISCONNECT',
+                style: ScrDeckTheme.monoStyle(
+                    color: Colors.white, fontWeight: FontWeight.w700)),
           ),
         ],
       ),
     );
+  }
+
+  // ── Fix #2: Keyboard sends correct HID codes with key-down + key-up ───────
+  Future<void> _handleKeyPress(
+    String key, {
+    bool ctrl = false,
+    bool alt = false,
+    bool shift = false,
+    bool meta = false,
+  }) async {
+    final hid = HidKeymap.resolve(key);
+    if (hid == 0) return; // Unknown key — safe no-op
+    await NativeBridge.instance
+        .sendKey(keycode: hid, isDown: true, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
+    setState(() => lastTouchEvent = 'KEY INJECTED: [$key / HID:0x${hid.toRadixString(16).toUpperCase()}] → HOST');
+    await Future.delayed(const Duration(milliseconds: 30));
+    await NativeBridge.instance
+        .sendKey(keycode: hid, isDown: false, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
   }
 
   @override
@@ -173,7 +227,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
           // 1. Fullscreen Video Stream Surface
           _buildVideoStreamCanvas(),
 
-          // 2. Stylus / Touch Feedback Top Bar (Brief status indicator)
+          // 2. Stylus / Touch Feedback Top Bar
           Positioned(
             top: 10,
             left: 0,
@@ -217,15 +271,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
               bottom: 0,
               child: VirtualKeyboardDeck(
                 lastClipboardSnippet: lastClipboard,
-                onKeyPress: (key) {
-                  NativeBridge.instance.sendKey(
-                    keycode: key.isNotEmpty ? key.codeUnits.first : 0,
-                    isDown: true,
-                  );
-                  setState(() {
-                    lastTouchEvent = 'KEY INJECTED: [$key] -> HOST';
-                  });
-                },
+                onKeyPress: _handleKeyPress,
                 onSendClipboard: () {
                   NativeBridge.instance.sendClipboard(lastClipboard);
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -246,22 +292,21 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
 
   Widget _buildVideoStreamCanvas() {
     final activeTextureId = NativeBridge.instance.activeTextureId;
+    final hasValidTexture = activeTextureId != null && activeTextureId >= 0;
 
     return Listener(
       onPointerDown: (e) {
-        final isStylus = e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
+        final isStylus =
+            e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
         final pressureStr = isStylus ? ' • Pressure: ${(e.pressure * 100).toStringAsFixed(0)}%' : '';
         setState(() {
-          lastTouchEvent = 'POINT: [X: ${e.localPosition.dx.toStringAsFixed(0)}, Y: ${e.localPosition.dy.toStringAsFixed(0)}]$pressureStr';
+          lastTouchEvent =
+              'POINT: [X: ${e.localPosition.dx.toStringAsFixed(0)}, Y: ${e.localPosition.dy.toStringAsFixed(0)}]$pressureStr';
         });
         NativeBridge.instance.sendMouseButton(0, true);
       },
-      onPointerMove: (e) {
-        NativeBridge.instance.sendCursorDelta(e.delta.dx, e.delta.dy);
-      },
-      onPointerUp: (e) {
-        NativeBridge.instance.sendMouseButton(0, false);
-      },
+      onPointerMove: (e) => NativeBridge.instance.sendCursorDelta(e.delta.dx, e.delta.dy),
+      onPointerUp: (e) => NativeBridge.instance.sendMouseButton(0, false),
       behavior: HitTestBehavior.opaque,
       child: RotatedBox(
         quarterTurns: telemetry.rotationDegrees ~/ 90,
@@ -269,90 +314,55 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
           color: const Color(0xFF070A0F),
           child: Stack(
             children: [
-              // Hardware Video Surface from Native Video Decoder (MediaCodec / VideoToolbox)
-              if (activeTextureId != null && activeTextureId > 0)
+              // Hardware Grid Base Canvas
+              Positioned.fill(
+                child: CustomPaint(painter: _HardwareGridPainter()),
+              ),
+
+              // Hardware Video Surface (MediaCodec → Flutter Texture)
+              if (hasValidTexture)
                 Positioned.fill(
                   child: Texture(textureId: activeTextureId),
-                )
-              else ...[
-                // Hardware Video Surface Placeholder Grid
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _HardwareGridPainter(),
-                  ),
                 ),
 
-                // Center Simulated Desktop Workspace
+              // Connecting overlay — shown until first frame decoded
+              if (isStreamOverlayVisible && telemetry.framesDecoded == 0)
                 Center(
                   child: Container(
-                    width: 580,
-                    height: 340,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                     decoration: BoxDecoration(
-                    color: ScrDeckTheme.bgCard,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: ScrDeckTheme.borderActive),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black54, blurRadius: 24, offset: Offset(0, 8)),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      // Simulated Desktop Window Titlebar
-                      Container(
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: const BoxDecoration(
-                          color: ScrDeckTheme.bgCardSub,
-                          borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
-                          border: Border(bottom: BorderSide(color: ScrDeckTheme.borderHairline)),
+                      color: Colors.black.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: ScrDeckTheme.borderActive),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: ScrDeckTheme.amber),
                         ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.terminal, size: 14, color: ScrDeckTheme.amber),
-                            const SizedBox(width: 8),
-                            Text(
-                              'host-terminal — ${widget.host.name}',
-                              style: ScrDeckTheme.monoStyle(fontSize: 11, color: ScrDeckTheme.textPrimary),
-                            ),
-                            const Spacer(),
-                            Container(width: 8, height: 8, decoration: const BoxDecoration(color: ScrDeckTheme.emerald, shape: BoxShape.circle)),
-                          ],
-                        ),
-                      ),
-                      // Terminal Content
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          color: Colors.black,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '\$ scrdeck-core --stream-active',
-                                style: ScrDeckTheme.monoStyle(fontSize: 11, color: ScrDeckTheme.emerald),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '[QUIC Datagram Pipeline] Low-latency H.264 stream decoded via GPU',
-                                style: ScrDeckTheme.monoStyle(fontSize: 10, color: ScrDeckTheme.textSecondary),
-                              ),
-                              Text(
-                                '[Remote Display] ${widget.initialMode == DisplayMode.extend ? "Extended Virtual Monitor (1920x1080@60Hz)" : "Mirrored Display"}',
-                                style: ScrDeckTheme.monoStyle(fontSize: 10, color: ScrDeckTheme.textMuted),
-                              ),
-                              Text(
-                                '[Encrypted Transport] AES-128-GCM • Zero-Copy Surface',
-                                style: ScrDeckTheme.monoStyle(fontSize: 10, color: ScrDeckTheme.cyan),
-                              ),
-                            ],
+                        const SizedBox(height: 12),
+                        Text(
+                          'CONNECTING VIDEO STREAM • ${widget.host.name}',
+                          style: ScrDeckTheme.monoStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: ScrDeckTheme.textPrimary,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Text(
+                          'Mode: ${widget.initialMode == DisplayMode.extend ? "Extended Display" : "Mirror Display"} • QUIC Datagrams',
+                          style: ScrDeckTheme.monoStyle(
+                              fontSize: 9, color: ScrDeckTheme.textMuted),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              ],
             ],
           ),
         ),
@@ -367,7 +377,6 @@ class _HardwareGridPainter extends CustomPainter {
     final paint = Paint()
       ..color = const Color(0x08FFFFFF)
       ..strokeWidth = 1.0;
-
     const step = 40.0;
     for (double x = 0; x < size.width; x += step) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);

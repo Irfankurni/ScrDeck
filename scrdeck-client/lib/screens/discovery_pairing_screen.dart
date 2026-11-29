@@ -21,64 +21,44 @@ class DiscoveryPairingScreen extends StatefulWidget {
 
 class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
   DisplayMode selectedMode = DisplayMode.extend;
-  bool isUsbConnected = true; // Simulated USB 3.2 connection
+  bool isUsbConnected = false; // Real USB detection (defaults to false until connection detected)
   bool isScanning = false;
   StreamSubscription? _discoverySub;
+  Timer? _usbCheckTimer;
 
   // Discovered hosts (mDNS on LAN & USB)
-  final List<HostDevice> discoveredHosts = [
-    const HostDevice(
-      id: 'host-1',
-      name: 'Irfan-Workstation (Linux)',
-      ip: '192.168.1.10',
-      port: 7878,
-      osType: 'Linux (PipeWire / Wayland)',
-      connectionType: HostConnectionType.usbWired,
-      latencyMs: 4.2,
-      isUsbDirect: true,
-      isPaired: true,
-    ),
-    const HostDevice(
-      id: 'host-2',
-      name: 'MacBook Pro 16" (M3 Max)',
-      ip: '192.168.1.45',
-      port: 7878,
-      osType: 'macOS (ScreenCaptureKit)',
-      connectionType: HostConnectionType.wifiLan,
-      latencyMs: 14.8,
-      isUsbDirect: false,
-      isPaired: false,
-    ),
-    const HostDevice(
-      id: 'host-3',
-      name: 'Studio-PC (RTX 4090)',
-      ip: '192.168.1.120',
-      port: 7878,
-      osType: 'Windows 11 (IddCx / NVENC)',
-      connectionType: HostConnectionType.wifiLan,
-      latencyMs: 18.2,
-      isUsbDirect: false,
-      isPaired: false,
-    ),
-  ];
+  final List<HostDevice> discoveredHosts = [];
 
   @override
   void initState() {
     super.initState();
     _startMdnsDiscovery();
+    _checkUsb();
+    _usbCheckTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkUsb());
   }
 
   @override
   void dispose() {
+    _usbCheckTimer?.cancel();
     _discoverySub?.cancel();
     super.dispose();
   }
 
+  Future<void> _checkUsb() async {
+    final connected = await NativeBridge.instance.checkUsbConnected();
+    if (mounted && isUsbConnected != connected) {
+      setState(() => isUsbConnected = connected);
+    }
+  }
+
   void _startMdnsDiscovery() {
+    setState(() => isScanning = true);
     NativeBridge.instance.startDiscovery();
+    _discoverySub?.cancel();
     _discoverySub = NativeBridge.instance.discoveredHostsStream.listen((newHosts) {
       if (!mounted) return;
       setState(() {
+        isScanning = false;
         for (final nh in newHosts) {
           final idx = discoveredHosts.indexWhere((h) => h.ip == nh.ip && h.port == nh.port);
           if (idx >= 0) {
@@ -94,8 +74,19 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
   Future<void> _connectToHost(HostDevice host) async {
     HapticFeedback.heavyImpact();
 
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 1500),
+        backgroundColor: ScrDeckTheme.bgCard,
+        content: Text(
+          'CONNECTING TO ${host.name} (${host.ip}:${host.port})...',
+          style: ScrDeckTheme.monoStyle(color: ScrDeckTheme.amber),
+        ),
+      ),
+    );
+
     // Connect via UniFFI Native Bridge
-    await NativeBridge.instance.connectHost(
+    final bool success = await NativeBridge.instance.connectHost(
       ip: host.ip,
       port: host.port,
       pin: '849201',
@@ -103,6 +94,21 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     );
 
     if (!mounted) return;
+
+    if (!success) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          backgroundColor: ScrDeckTheme.bgCard,
+          content: Text(
+            'CONNECTION FAILED: Could not reach ${host.name} (${host.ip}:${host.port}).\nVerify ScrDeck Host is running on PC and same Wi-Fi.',
+            style: ScrDeckTheme.monoStyle(color: ScrDeckTheme.rose),
+          ),
+        ),
+      );
+      return;
+    }
 
     if (selectedMode == DisplayMode.inputOnly) {
       Navigator.push(
@@ -112,10 +118,8 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
         ),
       );
     } else {
-      // Initialize native hardware video decoder (MediaCodec / VideoToolbox)
-      await NativeBridge.instance.initDecoder(width: 1920, height: 1080);
-      if (!mounted) return;
-
+        // Note: initDecoder is now owned by DisplayHudScreen.initState()
+      // to avoid a texture-ID race before the first build.
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -129,7 +133,10 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
   }
 
   void _showManualConnectDialog() {
-    final ipController = TextEditingController(text: '192.168.1.10:7878');
+    final defaultIp = discoveredHosts.isNotEmpty
+        ? "${discoveredHosts.first.ip}:${discoveredHosts.first.port}"
+        : (isUsbConnected ? "127.0.0.1:7879" : "192.168.1.100:7878");
+    final ipController = TextEditingController(text: defaultIp);
     final pinController = TextEditingController(text: '849201');
 
     showDialog(
@@ -223,28 +230,33 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
         title: Row(
           children: [
             const Text('⚡', style: TextStyle(color: ScrDeckTheme.amber, fontSize: 18)),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Text(
               'SCRDECK',
               style: ScrDeckTheme.monoStyle(
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 2,
               ),
             ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: ScrDeckTheme.bgElevated,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: ScrDeckTheme.borderHairline),
-              ),
-              child: Text(
-                'TABLET CLIENT v0.1',
-                style: ScrDeckTheme.monoStyle(fontSize: 9, color: ScrDeckTheme.textMuted),
-              ),
-            ),
+            const SizedBox(width: 6),
+            // Only show version badge on wide-enough screens (tablets)
+            Builder(builder: (ctx) {
+              final w = MediaQuery.of(ctx).size.width;
+              if (w < 360) return const SizedBox.shrink();
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: ScrDeckTheme.bgElevated,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: ScrDeckTheme.borderHairline),
+                ),
+                child: Text(
+                  w >= 400 ? 'TABLET CLIENT v0.1' : 'v0.1',
+                  style: ScrDeckTheme.monoStyle(fontSize: 9, color: ScrDeckTheme.textMuted),
+                ),
+              );
+            }),
           ],
         ),
         actions: [
@@ -288,10 +300,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
                   Text('DISCOVERED HOSTS ON LAN (mDNS)', style: ScrDeckTheme.labelStyle()),
                   TextButton.icon(
                     onPressed: () {
-                      setState(() => isScanning = true);
-                      Future.delayed(const Duration(milliseconds: 600), () {
-                        if (mounted) setState(() => isScanning = false);
-                      });
+                      _startMdnsDiscovery();
                     },
                     icon: isScanning
                         ? const SizedBox(
@@ -309,16 +318,18 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
               ),
               const SizedBox(height: 8),
 
-              // 4. Discovered Hosts List
+              // 4. Discovered Hosts List (or empty state)
               Expanded(
-                child: ListView.separated(
-                  itemCount: discoveredHosts.length,
-                  separatorBuilder: (context, index) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final host = discoveredHosts[index];
-                    return _buildHostCard(host);
-                  },
-                ),
+                child: discoveredHosts.isEmpty
+                    ? _buildEmptyDiscoveryState()
+                    : ListView.separated(
+                        itemCount: discoveredHosts.length,
+                        separatorBuilder: (context, index) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final host = discoveredHosts[index];
+                          return _buildHostCard(host);
+                        },
+                      ),
               ),
             ],
           ),
@@ -376,8 +387,8 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
                 ),
                 Text(
                   isUsbConnected
-                      ? 'Charging active • Glass-to-glass latency < 15ms'
-                      : 'Connect USB-C / Lightning cable for zero-latency streaming',
+                      ? 'USB tunnel ready • Glass-to-glass latency < 15ms'
+                      : 'Plug USB cable (USB Debugging or USB Tethering) for 0-lag',
                   style: TextStyle(
                     fontSize: 11,
                     color: isUsbConnected ? ScrDeckTheme.textSecondary : ScrDeckTheme.textDim,
@@ -391,36 +402,117 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     );
   }
 
+  Widget _buildEmptyDiscoveryState() {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: ScrDeckTheme.bgCard,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: ScrDeckTheme.borderHairline),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: ScrDeckTheme.bgElevated,
+                shape: BoxShape.circle,
+                border: Border.all(color: ScrDeckTheme.borderActive),
+              ),
+              child: Center(
+                child: isScanning
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: ScrDeckTheme.amber),
+                      )
+                    : const Icon(Icons.wifi_tethering, color: ScrDeckTheme.amber, size: 22),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isScanning ? 'SEARCHING FOR HOSTS ON LAN...' : 'NO SCRDECK HOSTS FOUND',
+              style: ScrDeckTheme.monoStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: ScrDeckTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Make sure ScrDeck Host is running on your PC / Mac connected to the same Wi-Fi subnet.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: ScrDeckTheme.textSecondary, height: 1.4),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _startMdnsDiscovery,
+                  icon: const Icon(Icons.refresh, size: 14),
+                  label: Text('RESCAN', style: ScrDeckTheme.monoStyle(fontSize: 11)),
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: ScrDeckTheme.amber,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: _showManualConnectDialog,
+                  icon: const Icon(Icons.settings_ethernet, size: 14),
+                  label: Text(
+                    'MANUAL IP',
+                    style: ScrDeckTheme.monoStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildModeSelector() {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: ScrDeckTheme.bgCard,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: ScrDeckTheme.borderHairline),
-      ),
-      child: Row(
-        children: [
-          _buildModePill(
-            mode: DisplayMode.extend,
-            label: 'EXTEND DISPLAY',
-            code: 'EXT',
-            color: ScrDeckTheme.amber,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isNarrow = constraints.maxWidth < 340;
+        return Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: ScrDeckTheme.bgCard,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: ScrDeckTheme.borderHairline),
           ),
-          _buildModePill(
-            mode: DisplayMode.mirror,
-            label: 'MIRROR',
-            code: 'MIR',
-            color: ScrDeckTheme.cyan,
+          child: Row(
+            children: [
+              _buildModePill(
+                mode: DisplayMode.extend,
+                label: isNarrow ? 'EXTEND' : 'EXTEND DISPLAY',
+                code: 'EXT',
+                color: ScrDeckTheme.amber,
+              ),
+              _buildModePill(
+                mode: DisplayMode.mirror,
+                label: 'MIRROR',
+                code: 'MIR',
+                color: ScrDeckTheme.cyan,
+              ),
+              _buildModePill(
+                mode: DisplayMode.inputOnly,
+                label: isNarrow ? 'INPUT' : 'INPUT-ONLY',
+                code: 'HID',
+                color: ScrDeckTheme.emerald,
+              ),
+            ],
           ),
-          _buildModePill(
-            mode: DisplayMode.inputOnly,
-            label: 'INPUT-ONLY',
-            code: 'HID',
-            color: ScrDeckTheme.emerald,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -463,6 +555,9 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
                 const SizedBox(height: 2),
                 Text(
                   label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: ScrDeckTheme.monoStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w700,

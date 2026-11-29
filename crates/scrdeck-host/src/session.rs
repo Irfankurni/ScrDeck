@@ -1,13 +1,15 @@
+use crate::settings::HostSettings;
 use crate::telemetry::TelemetryTracker;
 use scrdeck_core::clipboard::{ArboardClipboard, ClipboardManager};
 use scrdeck_core::input::{EnigoInputInjector, InputInjector};
 use scrdeck_core::protocol::{
-    HandshakeResponse, VideoCodec, PROTOCOL_VERSION,
+    DisplayMode, FrameType, HandshakeResponse, InputPacket, VideoChunkPacket, VideoCodec,
+    PROTOCOL_VERSION,
 };
 use scrdeck_core::transport::DualChannelConnection;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::Mutex;
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, RwLock};
 
 /// Handles an active client connection session
 pub async fn handle_client_session(
@@ -15,6 +17,7 @@ pub async fn handle_client_session(
     clipboard: Arc<Mutex<ClipboardManager<ArboardClipboard>>>,
     poll_interval: Duration,
     tracker: Arc<TelemetryTracker>,
+    settings: Arc<RwLock<HostSettings>>,
 ) {
     let remote_addr = conn.remote_address();
     tracing::info!("Starting session for client at {remote_addr}");
@@ -51,13 +54,21 @@ pub async fn handle_client_session(
     }
 
     tracing::info!(
-        "Handshake accepted from {} ({:?}) - Display: {}x{} @ scale {}",
+        "Handshake accepted from {} ({:?}) - Display: {}x{} @ scale {}, mode: {:?}",
         req.device_name,
         req.role,
         req.screen_width,
         req.screen_height,
-        req.scale_factor
+        req.scale_factor,
+        req.display_mode
     );
+
+    // Sync initial display mode requested by the client into HostSettings
+    let initial_settings = {
+        let mut guard = settings.write().await;
+        guard.set_display_mode(req.display_mode);
+        guard.clone()
+    };
 
     let session_id = format!("sess-{}", req.device_id);
     let chosen_codec = req
@@ -90,10 +101,13 @@ pub async fn handle_client_session(
             req.device_name.clone(),
             format!("{:?}", req.role),
             conn_type,
-            60,
-            15_000,
+            initial_settings.fps,
+            initial_settings.bitrate_kbps,
         )
         .await;
+    if initial_settings.display_mode == DisplayMode::InputOnly {
+        tracker.set_streaming(false).await;
+    }
 
     // Periodic telemetry updater (RTT latency from QUIC and live rates)
     let telem_handle = {
@@ -142,7 +156,9 @@ pub async fn handle_client_session(
                         match cb.handle_remote_packet(&packet) {
                             Ok(Some(ack)) => {
                                 let mut send_guard = clip_send.lock().await;
-                                let _ = DualChannelConnection::send_clipboard(&mut *send_guard, &ack).await;
+                                let _ =
+                                    DualChannelConnection::send_clipboard(&mut *send_guard, &ack)
+                                        .await;
                             }
                             Ok(None) => {}
                             Err(e) => tracing::warn!("Error handling clipboard packet: {e}"),
@@ -174,7 +190,9 @@ pub async fn handle_client_session(
 
                 if let Some(packet) = maybe_packet {
                     let mut send_guard = clip_send.lock().await;
-                    if let Err(e) = DualChannelConnection::send_clipboard(&mut *send_guard, &packet).await {
+                    if let Err(e) =
+                        DualChannelConnection::send_clipboard(&mut *send_guard, &packet).await
+                    {
                         tracing::debug!("Failed sending clipboard update to {device_name}: {e}");
                         break;
                     }
@@ -183,10 +201,12 @@ pub async fn handle_client_session(
         })
     };
 
-    // Task 3: Accept incoming HID input streams (Keyboard, Touchpad, Mouse)
+    // Task 3: Accept incoming HID input streams (Keyboard, Touchpad, Mouse, DisplayMode)
     let hid_stream_handle = {
         let conn = conn.clone();
         let injector = Arc::clone(&injector);
+        let settings = Arc::clone(&settings);
+        let tracker = Arc::clone(&tracker);
         let device_name = req.device_name.clone();
 
         tokio::spawn(async move {
@@ -194,9 +214,21 @@ pub async fn handle_client_session(
                 match conn.accept_bi().await {
                     Ok((_send, mut recv)) => {
                         let injector = Arc::clone(&injector);
+                        let settings = Arc::clone(&settings);
+                        let tracker = Arc::clone(&tracker);
                         tokio::spawn(async move {
                             loop {
                                 match DualChannelConnection::recv_input(&mut recv).await {
+                                    Ok(InputPacket::SetDisplayMode(mode)) => {
+                                        tracing::info!("Client requested display mode: {mode:?}");
+                                        {
+                                            let mut guard = settings.write().await;
+                                            guard.set_display_mode(mode);
+                                        }
+                                        tracker
+                                            .set_streaming(mode != DisplayMode::InputOnly)
+                                            .await;
+                                    }
                                     Ok(packet) => {
                                         let mut inj = injector.lock().await;
                                         if let Err(e) = inj.handle_packet(&packet) {
@@ -217,8 +249,237 @@ pub async fn handle_client_session(
         })
     };
 
+    // Task 4: High-performance Video Streaming Datagram Channel (Host -> Tablet)
+    let video_stream_handle = {
+        let conn = conn.clone();
+        let tracker = Arc::clone(&tracker);
+        let settings = Arc::clone(&settings);
+        let device_name = req.device_name.clone();
+        let long_edge = req.screen_width.max(req.screen_height);
+        let short_edge = req.screen_width.min(req.screen_height);
+        let max_width = if long_edge >= 320 {
+            (long_edge as usize).min(1920)
+        } else {
+            1920
+        };
+        let max_height = if short_edge >= 240 {
+            (short_edge as usize).min(1080)
+        } else {
+            1080
+        };
+
+        tokio::task::spawn_blocking(move || {
+            let mut active_fps = initial_settings.fps.clamp(1, 120);
+            let mut active_bitrate = initial_settings.bitrate_kbps.clamp(500, 50_000);
+            let mut active_mode = initial_settings.display_mode;
+
+            let max_chunk_payload = conn
+                .inner()
+                .max_datagram_size()
+                .map(|m| m.saturating_sub(64).clamp(512, 1100))
+                .unwrap_or(1100);
+
+            let mut streamer: Option<crate::capture::ScreenStreamer> =
+                if active_mode == DisplayMode::InputOnly {
+                    tracing::info!(
+                        "Session started in Input-Only mode for {device_name} (video capture/encoder paused)"
+                    );
+                    None
+                } else {
+                    match crate::capture::ScreenStreamer::new(
+                        max_width,
+                        max_height,
+                        active_fps,
+                        active_bitrate,
+                        active_mode == DisplayMode::Extend,
+                    ) {
+                        Ok(s) => {
+                            tracing::info!(
+                                "Streaming initialized for {device_name}: {}x{} @ {active_fps} FPS ({active_bitrate} kbps, mode={active_mode:?}, encoder={}, max_chunk={max_chunk_payload}B)",
+                                s.width(),
+                                s.height(),
+                                s.encoder_name()
+                            );
+                            Some(s)
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to start ScreenStreamer: {e}");
+                            return;
+                        }
+                    }
+                };
+
+            let stream_start = Instant::now();
+            let mut frame_id = 0u64;
+            let mut encoded_frames_sent = 0u64;
+            let mut next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
+
+            loop {
+                if conn.inner().close_reason().is_some() {
+                    break;
+                }
+
+                // Periodically sync HostSettings without blocking the video thread
+                if frame_id % 10 == 0 {
+                    if let Ok(guard) = settings.try_read() {
+                        let next_mode = if guard.input_only {
+                            DisplayMode::InputOnly
+                        } else {
+                            guard.display_mode
+                        };
+                        let next_fps = guard.fps.clamp(1, 120);
+                        let next_bitrate = guard.bitrate_kbps.clamp(500, 50_000);
+
+                        if next_mode != active_mode {
+                            tracing::info!("Display pipeline mode changed: {active_mode:?} -> {next_mode:?}");
+                            if next_mode == DisplayMode::InputOnly {
+                                // Drop streamer so capture & GPU/CPU encoder use 0% resources
+                                streamer = None;
+                            } else {
+                                let needs_recreate = streamer.is_none()
+                                    || (active_mode == DisplayMode::Extend)
+                                        != (next_mode == DisplayMode::Extend);
+                                if needs_recreate {
+                                    streamer = None;
+                                    match crate::capture::ScreenStreamer::new(
+                                        max_width,
+                                        max_height,
+                                        next_fps,
+                                        next_bitrate,
+                                        next_mode == DisplayMode::Extend,
+                                    ) {
+                                        Ok(s) => {
+                                            tracing::info!(
+                                                "Re-initialized video pipeline: {}x{} (mode={next_mode:?}, encoder={})",
+                                                s.width(),
+                                                s.height(),
+                                                s.encoder_name()
+                                            );
+                                            streamer = Some(s);
+                                            encoded_frames_sent = 0;
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("Failed switching display pipeline: {e}");
+                                        }
+                                    }
+                                }
+                            }
+                            active_mode = next_mode;
+                            active_fps = next_fps;
+                            active_bitrate = next_bitrate;
+                            next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
+                        } else if next_fps != active_fps || next_bitrate != active_bitrate {
+                            if let Some(ref mut s) = streamer {
+                                if let Err(e) = s.reconfigure(next_fps, next_bitrate) {
+                                    tracing::warn!("Failed reconfiguring encoder: {e}");
+                                } else {
+                                    active_fps = next_fps;
+                                    active_bitrate = next_bitrate;
+                                    next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
+                                }
+                            } else {
+                                active_fps = next_fps;
+                                active_bitrate = next_bitrate;
+                            }
+                        }
+                    }
+                }
+
+                let Some(ref mut active_streamer) = streamer else {
+                    std::thread::sleep(Duration::from_millis(50));
+                    frame_id += 1;
+                    next_tick = Instant::now() + Duration::from_micros(1_000_000 / active_fps as u64);
+                    continue;
+                };
+
+                let frame_interval = Duration::from_micros(1_000_000 / active_fps as u64);
+                frame_id += 1;
+
+                // Force keyframe on initial encoded frames and every 2 seconds
+                let force_keyframe =
+                    encoded_frames_sent < 3 || frame_id % (active_fps as u64 * 2) == 0;
+                let elapsed_stream = stream_start.elapsed();
+                let pts_us = elapsed_stream.as_micros() as u64;
+                let ts_ms = elapsed_stream.as_millis() as u64;
+                let width = active_streamer.width();
+                let height = active_streamer.height();
+
+                match active_streamer.capture_and_encode(force_keyframe, ts_ms) {
+                    Ok(encoded) => {
+                        if !encoded.data.is_empty() {
+                            let byte_size = encoded.data.len();
+                            let frame_type = if encoded.is_keyframe {
+                                FrameType::KeyFrame
+                            } else {
+                                FrameType::DeltaFrame
+                            };
+
+                            let chunks = VideoChunkPacket::split_frame(
+                                frame_id,
+                                pts_us,
+                                chosen_codec,
+                                frame_type,
+                                width,
+                                height,
+                                encoded.data,
+                                max_chunk_payload,
+                            );
+
+                            let total_chunks = chunks.len();
+                            let mut send_failed = false;
+                            for (idx, chunk) in chunks.into_iter().enumerate() {
+                                if let Err(e) = conn.send_video_chunk(&chunk) {
+                                    tracing::trace!("Datagram send chunk error: {e}");
+                                    send_failed = true;
+                                }
+                                // Micro-pace only large keyframe bursts so normal P-frames stay < 1ms
+                                if total_chunks > 16 && (idx + 1) % 16 == 0 {
+                                    std::thread::sleep(Duration::from_micros(80));
+                                }
+                            }
+
+                            if send_failed && conn.rtt().is_zero() {
+                                break;
+                            }
+
+                            encoded_frames_sent += 1;
+                            tracker.record_frame(byte_size);
+
+                            if frame_id % (active_fps as u64 * 5) == 1 {
+                                tracing::info!(
+                                    "Live desktop streaming active ({}): sent {frame_id} frames ({} KB/frame, {total_chunks} chunks) to {device_name}",
+                                    active_streamer.encoder_name(),
+                                    byte_size / 1024
+                                );
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!("Capture tick skipped: {e}");
+                    }
+                }
+
+                // Fixed-deadline pacing prevents 1-2ms jitter from drifting below target FPS
+                let now = Instant::now();
+                if now < next_tick {
+                    std::thread::sleep(next_tick - now);
+                    next_tick += frame_interval;
+                } else if now.duration_since(next_tick) > frame_interval * 3 {
+                    next_tick = now + frame_interval;
+                } else {
+                    next_tick += frame_interval;
+                }
+            }
+        })
+    };
+
     // Wait until connection closes
-    let _ = tokio::join!(clip_recv_handle, clip_watch_handle, hid_stream_handle);
+    let _ = tokio::join!(
+        clip_recv_handle,
+        clip_watch_handle,
+        hid_stream_handle,
+        video_stream_handle
+    );
     telem_handle.abort();
     tracker.on_client_disconnected().await;
     tracing::info!("Session ended for client {}", req.device_name);

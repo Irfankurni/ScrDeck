@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../models/host_device.dart';
 import '../services/native_bridge.dart';
+import '../services/hid_keymap.dart';
 import '../theme/scrdeck_theme.dart';
 import '../widgets/precision_trackpad.dart';
 import '../widgets/virtual_keyboard_deck.dart';
@@ -49,15 +50,25 @@ class _InputOnlyDeckScreenState extends State<InputOnlyDeckScreen> {
     super.dispose();
   }
 
-  void _onKeyPress(String keyName) {
-    NativeBridge.instance.sendKey(
-      keycode: keyName.isNotEmpty ? keyName.codeUnits.first : 0,
-      isDown: true,
-    );
+  /// Fix #2 — correct HID keycode + key-down & key-up + modifier pass-through
+  Future<void> _onKeyPress(
+    String keyName, {
+    bool ctrl = false,
+    bool alt = false,
+    bool shift = false,
+    bool meta = false,
+  }) async {
+    final hid = HidKeymap.resolve(keyName);
+    if (hid == 0) return;
+    await NativeBridge.instance
+        .sendKey(keycode: hid, isDown: true, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
     setState(() {
       packetsInjected++;
-      lastStatus = 'INJECTED KEY: [$keyName] -> ${widget.host.endpoint}';
+      lastStatus = 'INJECTED KEY: [$keyName / HID:0x${hid.toRadixString(16).toUpperCase()}] → ${widget.host.endpoint}';
     });
+    await Future.delayed(const Duration(milliseconds: 30));
+    await NativeBridge.instance
+        .sendKey(keycode: hid, isDown: false, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
   }
 
   void _onCursorMove(double dx, double dy) {
@@ -127,12 +138,16 @@ class _InputOnlyDeckScreenState extends State<InputOnlyDeckScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              widget.host.name,
-              style: ScrDeckTheme.monoStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+            // Flexible so host name truncates instead of overflowing
+            Flexible(
+              child: Text(
+                widget.host.name,
+                overflow: TextOverflow.ellipsis,
+                style: ScrDeckTheme.monoStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -144,7 +159,7 @@ class _InputOnlyDeckScreenState extends State<InputOnlyDeckScreen> {
                 border: Border.all(color: ScrDeckTheme.emerald.withValues(alpha: 0.3)),
               ),
               child: Text(
-                'BATTERY SAVER >85%',
+                'BATT SAVER >85%',
                 style: ScrDeckTheme.monoStyle(
                   fontSize: 8,
                   fontWeight: FontWeight.w800,

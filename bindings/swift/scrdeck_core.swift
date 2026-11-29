@@ -723,7 +723,7 @@ public protocol ScrDeckClientSessionProtocol : AnyObject {
     func pollIncomingClipboard()  -> String?
     
     /**
-     * Polls for the next incoming video chunk from the unreliable datagram channel
+     * Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
      */
     func pollVideoChunk(timeoutMs: UInt32) throws  -> FfiVideoChunk?
     
@@ -751,6 +751,11 @@ public protocol ScrDeckClientSessionProtocol : AnyObject {
      * Sends scroll wheel delta (dx, dy)
      */
     func sendScroll(dx: Float, dy: Float) throws 
+    
+    /**
+     * Switches active display pipeline mode on the connected host
+     */
+    func setDisplayMode(mode: FfiDisplayMode) throws 
     
     /**
      * Toggles Privacy Mute (pausing 2-way clipboard sync)
@@ -813,7 +818,7 @@ open class ScrDeckClientSession:
     /**
      * Connects to a ScrDeck host endpoint over QUIC and performs protocol handshake
      */
-public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float)throws  -> ScrDeckClientSession {
+public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float, displayMode: FfiDisplayMode)throws  -> ScrDeckClientSession {
     return try  FfiConverterTypeScrDeckClientSession.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
     uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(
         FfiConverterString.lower(hostIp),
@@ -821,7 +826,8 @@ public static func connect(hostIp: String, hostPort: UInt16, deviceName: String,
         FfiConverterString.lower(deviceName),
         FfiConverterUInt32.lower(screenWidth),
         FfiConverterUInt32.lower(screenHeight),
-        FfiConverterFloat.lower(scaleFactor),$0
+        FfiConverterFloat.lower(scaleFactor),
+        FfiConverterTypeFfiDisplayMode.lower(displayMode),$0
     )
 })
 }
@@ -865,7 +871,7 @@ open func pollIncomingClipboard() -> String? {
 }
     
     /**
-     * Polls for the next incoming video chunk from the unreliable datagram channel
+     * Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
      */
 open func pollVideoChunk(timeoutMs: UInt32)throws  -> FfiVideoChunk? {
     return try  FfiConverterOptionTypeFfiVideoChunk.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
@@ -926,6 +932,16 @@ open func sendScroll(dx: Float, dy: Float)throws  {try rustCallWithError(FfiConv
     uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(self.uniffiClonePointer(),
         FfiConverterFloat.lower(dx),
         FfiConverterFloat.lower(dy),$0
+    )
+}
+}
+    
+    /**
+     * Switches active display pipeline mode on the connected host
+     */
+open func setDisplayMode(mode: FfiDisplayMode)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(self.uniffiClonePointer(),
+        FfiConverterTypeFfiDisplayMode.lower(mode),$0
     )
 }
 }
@@ -1356,6 +1372,77 @@ extension FfiButtonState: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiDisplayMode {
+    
+    case extend
+    case mirror
+    case inputOnly
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDisplayMode: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDisplayMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDisplayMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .extend
+        
+        case 2: return .mirror
+        
+        case 3: return .inputOnly
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiDisplayMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .extend:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .mirror:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .inputOnly:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDisplayMode_lift(_ buf: RustBuffer) throws -> FfiDisplayMode {
+    return try FfiConverterTypeFfiDisplayMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDisplayMode_lower(_ value: FfiDisplayMode) -> RustBuffer {
+    return FfiConverterTypeFfiDisplayMode.lower(value)
+}
+
+
+
+extension FfiDisplayMode: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiMouseButton {
     
     case left
@@ -1635,7 +1722,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_incoming_clipboard() != 63331) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 56620) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 49126) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_clipboard() != 55) {
@@ -1653,13 +1740,16 @@ private var initializationResult: InitializationResult = {
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_scroll() != 34580) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_display_mode() != 26641) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_privacy_muted() != 59871) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 60507) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 8796) {
+    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 52117) {
         return InitializationResult.apiChecksumMismatch
     }
 

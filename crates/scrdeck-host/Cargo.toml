@@ -3,7 +3,9 @@ name = "scrdeck-host"
 version = "0.1.0"
 edition = "2021"
 authors = ["ScrDeck Team"]
+license = "MIT OR Apache-2.0"
 description = "ScrDeck Host daemon, Tauri v2 desktop GUI, and CLI"
+default-run = "scrdeck"
 
 [lib]
 name = "scrdeck_host"
@@ -14,11 +16,13 @@ name = "scrdeck"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["gui"]
 gui = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build"]
 
 [dependencies]
 scrdeck-core = { path = "../scrdeck-core" }
+scrap = "0.5"
+openh264 = "0.6"
 
 # Tauri v2
 tauri = { version = "2.2", features = ["tray-icon"], optional = true }
@@ -40,6 +44,13 @@ tokio = { version = "1.43", features = ["full"] }
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+memmap2 = "0.9"
+tempfile = "3"
+libc = "0.2"
 
 [build-dependencies]
 tauri-build = { version = "2.2", optional = true }

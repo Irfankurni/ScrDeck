@@ -1,4 +1,6 @@
-use super::backend::{ArboardClipboard, ClipboardBackend};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::backend::ArboardClipboard;
+use super::backend::ClipboardBackend;
 use crate::error::Result;
 use crate::protocol::ClipboardPacket;
 use std::collections::hash_map::DefaultHasher;
@@ -11,6 +13,7 @@ pub fn compute_clipboard_hash(text: &str) -> u64 {
     hasher.finish()
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 /// Universal Clipboard Manager with hash-based loop-prevention
 pub struct ClipboardManager<B: ClipboardBackend = ArboardClipboard> {
     backend: B,
@@ -20,10 +23,29 @@ pub struct ClipboardManager<B: ClipboardBackend = ArboardClipboard> {
     seq_id: u64,
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+/// Universal Clipboard Manager with hash-based loop-prevention
+pub struct ClipboardManager<B: ClipboardBackend = super::backend::MockClipboard> {
+    backend: B,
+    device_id: String,
+    last_synced_hash: u64,
+    last_remote_hash: u64,
+    seq_id: u64,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ClipboardManager<ArboardClipboard> {
     /// Creates a ClipboardManager with the default OS arboard backend
     pub fn new(device_id: impl Into<String>) -> Self {
         Self::with_backend(device_id, ArboardClipboard::new())
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl ClipboardManager<super::backend::MockClipboard> {
+    /// Creates a ClipboardManager with mock backend for mobile platforms
+    pub fn new(device_id: impl Into<String>) -> Self {
+        Self::with_backend(device_id, super::backend::MockClipboard::new())
     }
 }
 

@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * High-performance hardware video decoder using Android MediaCodec.
- * Decodes incoming H.264 video chunks directly to a Flutter TextureRegistry Surface
+ * Decodes incoming H.264 Annex-B chunks directly to a Flutter TextureRegistry Surface
  * with zero memory copies to CPU RAM.
  */
 class MediaCodecVideoDecoder(
@@ -25,33 +25,48 @@ class MediaCodecVideoDecoder(
     companion object {
         private const val TAG = "ScrDeckMediaCodec"
         private const val MIME_TYPE = "video/avc"
-        private const val TIMEOUT_US = 10000L
+        private const val TIMEOUT_US = 10_000L
+
+        // Default 1080p Baseline Profile Level 4.0 SPS & PPS
+        private val DEFAULT_SPS = byteArrayOf(
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0.toByte(), 0x28, 0xd9.toByte(), 0x00, 0x78, 0x02, 0x27, 0xe5.toByte(),
+            0x84.toByte(), 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0.toByte(), 0x3c, 0x60, 0xc9.toByte(), 0x20
+        )
+        private val DEFAULT_PPS = byteArrayOf(
+            0x00, 0x00, 0x00, 0x01, 0x68, 0xce.toByte(), 0x3c, 0x80.toByte()
+        )
     }
 
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private val isRunning = AtomicBoolean(false)
-    private var decodeThread: Thread? = null
+    private var telemetryThread: Thread? = null
 
-    // Telemetry tracking
+    // Telemetry tracking (shared between decode thread and telemetry thread)
     private val framesDecodedCount = AtomicLong(0)
+    private val frameCountInWindow = AtomicInteger(0)
+    private val bytesReceivedInWindow = AtomicLong(0)
     private var lastFpsTimestamp = SystemClock.elapsedRealtime()
-    private var frameCountInWindow = 0
-    private var bytesReceivedInWindow = 0L
+    private var configuredWidth = width
+    private var configuredHeight = height
 
     fun start() {
         if (isRunning.get()) return
-
         try {
-            surface = Surface(surfaceEntry.surfaceTexture())
+            val st = surfaceEntry.surfaceTexture()
+            // Critical for Flutter TextureRegistry + MediaCodec on Qualcomm/Oplus HAL
+            st.setDefaultBufferSize(width, height)
+            surface = Surface(st)
+
             val format = MediaFormat.createVideoFormat(MIME_TYPE, width, height).apply {
-                // Low-latency configuration for realtime display streaming
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 try {
-                    // API 30+ low latency flag
-                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1) // API 30+ low-latency mode
                 } catch (_: Exception) {}
                 setInteger(MediaFormat.KEY_PRIORITY, 0) // Realtime priority
+
+                // Codec-Specific Data buffers
+                setByteBuffer("csd-0", ByteBuffer.wrap(DEFAULT_SPS))
+                setByteBuffer("csd-1", ByteBuffer.wrap(DEFAULT_PPS))
             }
 
             codec = MediaCodec.createDecoderByType(MIME_TYPE).apply {
@@ -61,71 +76,110 @@ class MediaCodecVideoDecoder(
 
             isRunning.set(true)
             startTelemetryLoop()
-            Log.i(TAG, "MediaCodec low-latency decoder initialized successfully ($width x $height)")
+            Log.i(TAG, "MediaCodec decoder configured & started successfully ($width×$height)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize MediaCodec decoder", e)
         }
     }
 
     /**
-     * Feeds raw H.264 Annex-B NAL unit into MediaCodec input buffer
+     * Feeds raw H.264 Annex-B NAL unit sample directly into MediaCodec input buffer
      */
-    fun feedSample(data: ByteArray, isKeyframe: Boolean, ptsUs: Long = System.nanoTime() / 1000) {
+    fun feedSample(data: ByteArray, isKeyframe: Boolean, ptsUs: Long = SystemClock.elapsedRealtimeNanos() / 1000) {
         val activeCodec = codec ?: return
-        if (!isRunning.get()) return
+        if (!isRunning.get() || data.isEmpty()) return
 
         try {
-            val inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            drainOutput(activeCodec)
+
+            var inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            if (inputIndex < 0) {
+                drainOutput(activeCodec)
+                inputIndex = activeCodec.dequeueInputBuffer(TIMEOUT_US)
+            }
             if (inputIndex >= 0) {
                 val inputBuffer: ByteBuffer? = activeCodec.getInputBuffer(inputIndex)
-                inputBuffer?.clear()
-                inputBuffer?.put(data)
-
-                val flags = if (isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                activeCodec.queueInputBuffer(inputIndex, 0, data.size, ptsUs, flags)
-
-                bytesReceivedInWindow += data.size
+                if (inputBuffer != null) {
+                    inputBuffer.clear()
+                    if (inputBuffer.remaining() >= data.size) {
+                        inputBuffer.put(data)
+                        val flags = if (isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                        activeCodec.queueInputBuffer(inputIndex, 0, data.size, ptsUs, flags)
+                        bytesReceivedInWindow.addAndGet(data.size.toLong())
+                    } else {
+                        activeCodec.queueInputBuffer(inputIndex, 0, 0, ptsUs, 0)
+                        Log.w(TAG, "Frame size ${data.size} exceeds MediaCodec input buffer ${inputBuffer.capacity()}")
+                    }
+                }
             }
 
-            // Drain decoded frames directly to output Surface
             drainOutput(activeCodec)
+        } catch (e: MediaCodec.CodecException) {
+            Log.w(TAG, "MediaCodec exception during sample feed: ${e.diagnosticInfo}")
         } catch (e: Exception) {
             Log.w(TAG, "Error feeding sample to MediaCodec", e)
         }
     }
 
+    // ─── Output Drain ─────────────────────────────────────────────────────────
+
     private fun drainOutput(activeCodec: MediaCodec) {
         val bufferInfo = MediaCodec.BufferInfo()
         var outputIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 0)
 
-        while (outputIndex >= 0) {
-            // render = true pushes frame directly onto SurfaceTexture for Flutter Compositor
-            activeCodec.releaseOutputBuffer(outputIndex, true)
-            framesDecodedCount.incrementAndGet()
-            frameCountInWindow++
+        while (outputIndex >= 0 || outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            when {
+                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val outFormat = activeCodec.outputFormat
+                    Log.i(TAG, "MediaCodec output format changed: $outFormat")
+                    if (outFormat.containsKey(MediaFormat.KEY_WIDTH) &&
+                        outFormat.containsKey(MediaFormat.KEY_HEIGHT)
+                    ) {
+                        val outW = outFormat.getInteger(MediaFormat.KEY_WIDTH)
+                        val outH = outFormat.getInteger(MediaFormat.KEY_HEIGHT)
+                        if (outW > 0 && outH > 0 && (outW != configuredWidth || outH != configuredHeight)) {
+                            configuredWidth = outW
+                            configuredHeight = outH
+                            surfaceEntry.surfaceTexture().setDefaultBufferSize(outW, outH)
+                        }
+                    }
+                }
+                outputIndex >= 0 -> {
+                    // render=true pushes frame directly onto SurfaceTexture → Flutter compositor
+                    activeCodec.releaseOutputBuffer(outputIndex, true)
+                    val count = framesDecodedCount.incrementAndGet()
+                    frameCountInWindow.incrementAndGet()
+                    if (count == 1L) {
+                        Log.i(TAG, "First frame rendered to Flutter SurfaceTexture!")
+                        onTelemetryUpdate(0.0, 3.0, 0.0, 1L)
+                    }
+                }
+            }
             outputIndex = activeCodec.dequeueOutputBuffer(bufferInfo, 0)
         }
     }
 
+    // ─── Telemetry Loop ───────────────────────────────────────────────────────
+
     private fun startTelemetryLoop() {
-        decodeThread = Thread {
+        telemetryThread = Thread {
             while (isRunning.get()) {
                 try {
                     Thread.sleep(1000)
                     val now = SystemClock.elapsedRealtime()
                     val durationSec = (now - lastFpsTimestamp) / 1000.0
                     if (durationSec >= 0.9) {
-                        val currentFps = frameCountInWindow / durationSec
-                        val bitrateMbps = (bytesReceivedInWindow * 8.0) / (durationSec * 1024.0 * 1024.0)
-                        val estimatedLatency = 4.0 + (if (currentFps > 55) 1.2 else 5.8)
+                        val frames = frameCountInWindow.getAndSet(0)
+                        val bytes = bytesReceivedInWindow.getAndSet(0L)
+                        val currentFps = frames / durationSec
+                        val totalFrames = framesDecodedCount.get()
+                        val bitrateMbps = (bytes * 8.0) / (durationSec * 1_048_576.0)
+                        val estimatedLatency = 2.0 + if (currentFps > 55) 1.2 else 5.8
 
-                        onTelemetryUpdate(currentFps, estimatedLatency, bitrateMbps, framesDecodedCount.get())
-
-                        frameCountInWindow = 0
-                        bytesReceivedInWindow = 0L
+                        onTelemetryUpdate(currentFps, estimatedLatency, bitrateMbps, totalFrames)
                         lastFpsTimestamp = now
                     }
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     break
                 }
             }
@@ -136,11 +190,12 @@ class MediaCodecVideoDecoder(
         }
     }
 
+    // ─── Lifecycle ────────────────────────────────────────────────────────────
+
     fun stop() {
         isRunning.set(false)
-        decodeThread?.interrupt()
-        decodeThread = null
-
+        telemetryThread?.interrupt()
+        telemetryThread = null
         try {
             codec?.stop()
             codec?.release()

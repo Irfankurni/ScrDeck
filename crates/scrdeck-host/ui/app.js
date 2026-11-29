@@ -60,22 +60,19 @@ async function mockInvoke(cmd, args) {
     };
   }
   if (cmd === 'scan_discovered_devices_cmd') {
-    return [
-      { device_name: "Galaxy Tab S9", os_type: 'Android 14', version: '0.1.0', addresses: ['192.168.1.88'], port: 7878 },
-      { device_name: "Irfan's iPad Mini", os_type: 'iPadOS 17', version: '0.1.0', addresses: ['192.168.1.105'], port: 7878 }
-    ];
+    return [];
   }
   if (cmd === 'get_telemetry_cmd') {
     return {
-      fps: currentSettings.input_only ? 0.0 : currentSettings.fps,
-      latency_ms: 12.4,
-      bitrate_kbps: currentSettings.input_only ? 0 : currentSettings.bitrate_kbps,
-      client_name: "iPad Pro 11\" (M2)",
-      client_os: "iPadOS 17.5",
-      connection_type: "USB 3.2 • 0-LAG",
-      is_streaming: !currentSettings.input_only,
-      frames_sent: 1420,
-      bytes_sent: 45000000,
+      fps: 0.0,
+      latency_ms: 0.0,
+      bitrate_kbps: 0,
+      client_name: null,
+      client_os: null,
+      connection_type: "STANDBY",
+      is_streaming: false,
+      frames_sent: 0,
+      bytes_sent: 0,
     };
   }
   if (cmd === 'toggle_input_only_cmd' && args) {
@@ -110,6 +107,7 @@ async function invoke(cmd, args = {}) {
 let currentSettings = {
   fps: 60,
   bitrate_kbps: 15000,
+  display_mode: 'extend',
   input_only: false,
   clipboard_sync_enabled: true,
   server_running: true,
@@ -118,6 +116,8 @@ let currentSettings = {
 let currentPairingInfo = null;
 let currentMode = 'extend'; // 'extend' | 'mirror' | 'input'
 let isPrivacyMuted = false;
+let currentClientName = null;
+let currentClientOs = null;
 
 // DOM Element references (populated on setup)
 let dom = {};
@@ -234,9 +234,11 @@ function applySettingsToUI() {
   if (dom.toggleClipboard) dom.toggleClipboard.checked = currentSettings.clipboard_sync_enabled;
 
   // Sync Mode buttons
-  if (currentSettings.input_only) {
+  if (currentSettings.input_only || currentSettings.display_mode === 'input_only') {
     setActiveMode('input', false);
-  } else if (currentMode === 'input') {
+  } else if (currentSettings.display_mode === 'mirror') {
+    setActiveMode('mirror', false);
+  } else {
     setActiveMode('extend', false);
   }
 
@@ -273,6 +275,7 @@ function setActiveMode(mode, save = true) {
 
   if (mode === 'input') {
     currentSettings.input_only = true;
+    currentSettings.display_mode = 'input_only';
     if (dom.toggleInputOnly) dom.toggleInputOnly.checked = true;
     if (dom.clientSub) dom.clientSub.textContent = 'Touchpad & Keyboard Mode (Display Off)';
     if (dom.telemFps) dom.telemFps.textContent = '0.0';
@@ -282,22 +285,30 @@ function setActiveMode(mode, save = true) {
       saveSettings();
     }
   } else {
-    if (currentSettings.input_only) {
-      currentSettings.input_only = false;
-      if (dom.toggleInputOnly) dom.toggleInputOnly.checked = false;
-      if (save) {
+    const wasInputOnly = currentSettings.input_only;
+    currentSettings.input_only = false;
+    currentSettings.display_mode = mode === 'mirror' ? 'mirror' : 'extend';
+    if (dom.toggleInputOnly) dom.toggleInputOnly.checked = false;
+    if (save) {
+      if (wasInputOnly) {
         invoke('toggle_input_only_cmd', { enabled: false });
-        saveSettings();
       }
+      saveSettings();
     }
     if (dom.telemFps) dom.telemFps.textContent = `${currentSettings.fps}.0`;
     const mbps = Math.round(currentSettings.bitrate_kbps / 1000);
     if (dom.telemBitrate) dom.telemBitrate.textContent = `${mbps}.0`;
 
     if (dom.clientSub) {
-      dom.clientSub.textContent = mode === 'extend'
-        ? 'iPadOS 17.5 • Screen Extender Active'
-        : 'iPadOS 17.5 • Screen Mirror Active';
+      if (currentClientName) {
+        dom.clientSub.textContent = mode === 'extend'
+          ? `${currentClientOs || 'Client'} • Screen Extender Active`
+          : `${currentClientOs || 'Client'} • Screen Mirror Active`;
+      } else {
+        dom.clientSub.textContent = mode === 'extend'
+          ? 'Screen Extender Mode (Ready)'
+          : 'Screen Mirror Mode (Ready)';
+      }
     }
   }
 }
@@ -484,7 +495,7 @@ function startTelemetryTicker() {
     { text: 'https://github.com/rust-lang/rust', time: '2s ago' },
     { text: 'cargo check -p scrdeck-core', time: '14s ago' },
     { text: 'git commit -m "feat(ui): precision hardware aesthetic"', time: '45s ago' },
-    { text: 'iPad Pro 11-inch (4th generation)', time: '1m ago' },
+    { text: 'ScrDeck Protocol Initialized', time: '1m ago' },
   ];
 
   setInterval(async () => {
@@ -492,35 +503,53 @@ function startTelemetryTicker() {
     try {
       const telem = await invoke('get_telemetry_cmd');
       if (telem) {
-        if (telem.client_name && dom.clientName) {
-          dom.clientName.textContent = telem.client_name;
-        }
-        if (telem.client_os && dom.clientSub) {
-          dom.clientSub.textContent = `${telem.client_os} • ${telem.is_streaming ? 'Screen Extender Active' : 'Touchpad Active'}`;
-        }
-        if (telem.connection_type && dom.connTypeBadge) {
-          dom.connTypeBadge.textContent = telem.connection_type;
-          dom.connTypeBadge.className = telem.connection_type.includes('USB')
-            ? 'hw-badge hw-badge-usb'
-            : 'hw-badge hw-badge-wifi';
-        }
+        if (telem.client_name) {
+          currentClientName = telem.client_name;
+          currentClientOs = telem.client_os;
+          if (dom.clientName) dom.clientName.textContent = telem.client_name;
+          if (dom.clientSub) {
+            dom.clientSub.textContent = `${telem.client_os || 'Client'} • ${telem.is_streaming ? 'Screen Extender Active' : 'Touchpad Active'}`;
+          }
+          if (dom.connTypeBadge) {
+            dom.connTypeBadge.textContent = telem.connection_type || 'CONNECTED';
+            dom.connTypeBadge.className = (telem.connection_type && telem.connection_type.includes('USB'))
+              ? 'hw-badge hw-badge-usb'
+              : 'hw-badge hw-badge-wifi';
+          }
 
-        // Apply actual encoder FPS, RTT latency (ms), and actual bitrate (Mb/s)
-        if (!currentSettings.input_only) {
-          if (dom.telemFps) {
-            dom.telemFps.textContent = (telem.fps || currentSettings.fps).toFixed(1);
-          }
-          if (dom.telemLatency) {
-            dom.telemLatency.textContent = (telem.latency_ms || 12.0).toFixed(1);
-          }
-          if (dom.telemBitrate) {
-            const kbps = telem.bitrate_kbps || currentSettings.bitrate_kbps;
-            dom.telemBitrate.textContent = (kbps / 1000).toFixed(1);
+          // Apply actual encoder FPS, RTT latency (ms), and actual bitrate (Mb/s)
+          if (!currentSettings.input_only) {
+            if (dom.telemFps) {
+              dom.telemFps.textContent = (telem.fps || currentSettings.fps).toFixed(1);
+            }
+            if (dom.telemLatency) {
+              dom.telemLatency.textContent = (telem.latency_ms || 12.0).toFixed(1);
+            }
+            if (dom.telemBitrate) {
+              const kbps = telem.bitrate_kbps || currentSettings.bitrate_kbps;
+              dom.telemBitrate.textContent = (kbps / 1000).toFixed(1);
+            }
+          } else {
+            if (dom.telemFps) dom.telemFps.textContent = '0.0';
+            if (dom.telemBitrate) dom.telemBitrate.textContent = '0.0';
+            if (dom.telemLatency) dom.telemLatency.textContent = (telem.latency_ms || 4.2).toFixed(1);
           }
         } else {
+          // No client connected (Standby state)
+          currentClientName = null;
+          currentClientOs = null;
+          if (dom.clientName) dom.clientName.textContent = 'NO CLIENT CONNECTED';
+          if (dom.clientSub) {
+            const port = currentPairingInfo ? currentPairingInfo.port : 7878;
+            dom.clientSub.textContent = `Waiting for connection on port ${port}...`;
+          }
+          if (dom.connTypeBadge) {
+            dom.connTypeBadge.textContent = 'STANDBY';
+            dom.connTypeBadge.className = 'hw-badge hw-badge-wifi inactive';
+          }
           if (dom.telemFps) dom.telemFps.textContent = '0.0';
           if (dom.telemBitrate) dom.telemBitrate.textContent = '0.0';
-          if (dom.telemLatency) dom.telemLatency.textContent = (telem.latency_ms || 4.2).toFixed(1);
+          if (dom.telemLatency) dom.telemLatency.textContent = '--';
         }
       }
     } catch (err) {

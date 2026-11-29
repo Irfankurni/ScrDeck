@@ -1,6 +1,6 @@
 use scrdeck_core::protocol::{
-    ButtonState, ClipboardPacket, DeviceRole, HandshakeRequest, InputPacket, KeyModifiers,
-    VideoCodec, PROTOCOL_VERSION,
+    ButtonState, ClipboardPacket, DeviceRole, DisplayMode, HandshakeRequest, InputPacket,
+    KeyModifiers, VideoCodec, PROTOCOL_VERSION,
 };
 use scrdeck_core::transport::{DualChannelConnection, QuicClient};
 use scrdeck_host::pairing::generate_pairing_info;
@@ -73,6 +73,7 @@ async fn test_host_server_headless_session() {
         screen_width: 1920,
         screen_height: 1080,
         scale_factor: 2.0,
+        display_mode: DisplayMode::Extend,
     };
 
     DualChannelConnection::send_handshake_request(&mut hs_send, &req)

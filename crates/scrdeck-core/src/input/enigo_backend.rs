@@ -96,6 +96,7 @@ impl InputInjector for EnigoInputInjector {
         if let Some(enigo) = self.inner.as_mut() {
             let direction = map_button_state(state);
             let key = match keycode {
+                // ASCII & Standard Virtual Keycodes
                 8 => Key::Backspace,
                 9 => Key::Tab,
                 13 => Key::Return,
@@ -110,8 +111,59 @@ impl InputInjector for EnigoInputInjector {
                 17 | 162 | 163 => Key::Control,
                 18 | 164 | 165 => Key::Alt,
                 91 | 92 => Key::Meta,
+
+                // F1 - F12 (VK_F1: 112 .. VK_F12: 123)
+                112 => Key::F1,
+                113 => Key::F2,
+                114 => Key::F3,
+                115 => Key::F4,
+                116 => Key::F5,
+                117 => Key::F6,
+                118 => Key::F7,
+                119 => Key::F8,
+                120 => Key::F9,
+                121 => Key::F10,
+                122 => Key::F11,
+                123 => Key::F12,
+
+                // USB HID Usage IDs fallback (Page 0x07)
+                0x29 => Key::Escape,
+                0x2A => Key::Backspace,
+                0x2B => Key::Tab,
+                0x2C => Key::Space,
+                0x4C => Key::Delete,
+                0x4F => Key::RightArrow,
+                0x50 => Key::LeftArrow,
+                0x51 => Key::DownArrow,
+                0x52 => Key::UpArrow,
+                0x3A => Key::F1,
+                0x3B => Key::F2,
+                0x3C => Key::F3,
+                0x3D => Key::F4,
+                0x3E => Key::F5,
+                0x3F => Key::F6,
+                0x40 => Key::F7,
+                0x41 => Key::F8,
+                0x42 => Key::F9,
+                0x43 => Key::F10,
+                0x44 => Key::F11,
+                0x45 => Key::F12,
+                0xE0 | 0xE4 => Key::Control,
+                0xE1 | 0xE5 => Key::Shift,
+                0xE2 | 0xE6 => Key::Alt,
+                0xE3 | 0xE7 => Key::Meta,
+
                 other => {
-                    if (32..=126).contains(&other) {
+                    // USB HID 0x04-0x1D -> 'a' - 'z'
+                    if (0x04..=0x1D).contains(&other) {
+                        Key::Unicode(char::from_u32('a' as u32 + (other - 0x04)).unwrap_or('?'))
+                    // USB HID 0x1E-0x27 -> '1' - '0'
+                    } else if (0x1E..=0x26).contains(&other) {
+                        Key::Unicode(char::from_u32('1' as u32 + (other - 0x1E)).unwrap_or('?'))
+                    } else if other == 0x27 {
+                        Key::Unicode('0')
+                    // Standard ASCII printable
+                    } else if (32..=126).contains(&other) {
                         Key::Unicode(char::from_u32(other).unwrap_or('?'))
                     } else {
                         Key::Other(other)

@@ -3,8 +3,9 @@ use crate::protocol::{
     ButtonState, InputPacket, KeyModifiers, MouseButton, TouchPhase, TouchpadGesture,
 };
 
-/// Abstraction for injecting user input events into the host operating system
-pub trait InputInjector: Send + Sync {
+/// Abstraction for injecting user input events into the host operating system.
+/// Methods take `&mut self` and implementations (e.g. macOS `CGEventSource`) are guarded by a `Mutex`.
+pub trait InputInjector: Send {
     fn inject_mouse_move(&mut self, x: f32, y: f32, is_relative: bool) -> Result<()>;
     fn inject_mouse_button(&mut self, button: MouseButton, state: ButtonState) -> Result<()>;
     fn inject_mouse_scroll(&mut self, delta_x: f32, delta_y: f32, is_precise: bool) -> Result<()>;
@@ -57,6 +58,7 @@ pub trait InputInjector: Send + Sync {
                 tilt_x,
                 tilt_y,
             } => self.inject_touch(*touch_id, *x, *y, *phase, *pressure, *tilt_x, *tilt_y),
+            InputPacket::SetDisplayMode(_) => Ok(()),
         }
     }
 }

@@ -2,8 +2,8 @@ use crate::clipboard::compute_clipboard_hash;
 use crate::discovery::{DeviceBrowser, DiscoveredHost};
 use crate::error::Error as CoreError;
 use crate::protocol::{
-    ButtonState, ClipboardPacket, DeviceRole, FrameType, HandshakeRequest, InputPacket, KeyModifiers,
-    MouseButton, VideoCodec, PROTOCOL_VERSION,
+    ButtonState, ClipboardPacket, DeviceRole, DisplayMode, FrameType, HandshakeRequest,
+    InputPacket, KeyModifiers, MouseButton, VideoCodec, VideoFrameAssembler, PROTOCOL_VERSION,
 };
 use crate::transport::{DualChannelConnection, QuicClient};
 use std::collections::VecDeque;
@@ -77,9 +77,13 @@ pub struct DiscoveredHostInfo {
 
 impl From<DiscoveredHost> for DiscoveredHostInfo {
     fn from(h: DiscoveredHost) -> Self {
+        // Prefer standard non-loopback IPv4 address over IPv6/loopback
         let ip_str = h
             .addresses
-            .first()
+            .iter()
+            .find(|a| a.is_ipv4() && !a.is_loopback())
+            .or_else(|| h.addresses.iter().find(|a| a.is_ipv4()))
+            .or_else(|| h.addresses.first())
             .map(|a| a.to_string())
             .unwrap_or_else(|| "127.0.0.1".to_string());
 
@@ -184,6 +188,23 @@ impl From<FfiButtonState> for ButtonState {
     }
 }
 
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiDisplayMode {
+    Extend,
+    Mirror,
+    InputOnly,
+}
+
+impl From<FfiDisplayMode> for DisplayMode {
+    fn from(m: FfiDisplayMode) -> Self {
+        match m {
+            FfiDisplayMode::Extend => DisplayMode::Extend,
+            FfiDisplayMode::Mirror => DisplayMode::Mirror,
+            FfiDisplayMode::InputOnly => DisplayMode::InputOnly,
+        }
+    }
+}
+
 /// Video Chunk for Hardware Decoder (MediaCodec / VideoToolbox)
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiVideoChunk {
@@ -207,6 +228,7 @@ pub struct ScrDeckClientSession {
     is_closed: AtomicBool,
     privacy_muted: AtomicBool,
     last_clip_hash: std::sync::atomic::AtomicU64,
+    video_assembler: std::sync::Mutex<VideoFrameAssembler>,
 }
 
 #[uniffi::export]
@@ -220,6 +242,7 @@ impl ScrDeckClientSession {
         screen_width: u32,
         screen_height: u32,
         scale_factor: f32,
+        display_mode: FfiDisplayMode,
     ) -> Result<Arc<Self>, ScrDeckError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -229,11 +252,19 @@ impl ScrDeckClientSession {
                 msg: format!("Failed creating async runtime: {e}"),
             })?;
 
-        let server_addr: SocketAddr = format!("{host_ip}:{host_port}")
-            .parse()
-            .map_err(|e| ScrDeckError::Network {
-                msg: format!("Invalid host address '{host_ip}:{host_port}': {e}"),
-            })?;
+        let server_addr: SocketAddr = if host_ip.contains(':') && !host_ip.starts_with('[') {
+            format!("[{host_ip}]:{host_port}")
+                .parse()
+                .map_err(|e| ScrDeckError::Network {
+                    msg: format!("Invalid host address '[{host_ip}]:{host_port}': {e}"),
+                })?
+        } else {
+            format!("{host_ip}:{host_port}")
+                .parse()
+                .map_err(|e| ScrDeckError::Network {
+                    msg: format!("Invalid host address '{host_ip}:{host_port}': {e}"),
+                })?
+        };
 
         let (connection, input_send, clip_send, incoming_clip) = rt.block_on(async {
             // Bind local client endpoint
@@ -252,6 +283,7 @@ impl ScrDeckClientSession {
                 screen_width,
                 screen_height,
                 scale_factor,
+                display_mode: display_mode.into(),
             };
             DualChannelConnection::send_handshake_request(&mut hs_send, &req).await?;
             let res = DualChannelConnection::recv_handshake_response(&mut hs_recv).await?;
@@ -301,6 +333,7 @@ impl ScrDeckClientSession {
             is_closed: AtomicBool::new(false),
             privacy_muted: AtomicBool::new(false),
             last_clip_hash: std::sync::atomic::AtomicU64::new(0),
+            video_assembler: std::sync::Mutex::new(VideoFrameAssembler::new()),
         }))
     }
 
@@ -393,6 +426,22 @@ impl ScrDeckClientSession {
         })
     }
 
+    /// Switches active display pipeline mode on the connected host
+    pub fn set_display_mode(&self, mode: FfiDisplayMode) -> Result<(), ScrDeckError> {
+        if self.is_closed.load(Ordering::Relaxed) {
+            return Err(ScrDeckError::SessionClosed);
+        }
+
+        let packet = InputPacket::SetDisplayMode(mode.into());
+        let input_send = Arc::clone(&self.input_send);
+
+        self.runtime.block_on(async {
+            let mut stream = input_send.lock().await;
+            DualChannelConnection::send_input(&mut *stream, &packet).await?;
+            Ok(())
+        })
+    }
+
     /// Sends clipboard text to host (with hash-check loop prevention)
     pub fn send_clipboard(&self, text: String) -> Result<(), ScrDeckError> {
         if self.is_closed.load(Ordering::Relaxed) {
@@ -440,7 +489,7 @@ impl ScrDeckClientSession {
         })
     }
 
-    /// Polls for the next incoming video chunk from the unreliable datagram channel
+    /// Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
     pub fn poll_video_chunk(&self, timeout_ms: u32) -> Result<Option<FfiVideoChunk>, ScrDeckError> {
         if self.is_closed.load(Ordering::Relaxed) {
             return Err(ScrDeckError::SessionClosed);
@@ -449,15 +498,34 @@ impl ScrDeckClientSession {
         let conn = self.connection.clone();
         self.runtime.block_on(async {
             match tokio::time::timeout(Duration::from_millis(timeout_ms as u64), conn.recv_video_chunk()).await {
-                Ok(Ok(chunk)) => Ok(Some(FfiVideoChunk {
-                    frame_id: chunk.frame_id,
-                    chunk_index: chunk.chunk_index as u32,
-                    total_chunks: chunk.total_chunks as u32,
-                    is_keyframe: chunk.frame_type == FrameType::KeyFrame,
-                    width: chunk.width,
-                    height: chunk.height,
-                    payload: chunk.data,
-                })),
+                Ok(Ok(chunk)) => {
+                    if chunk.total_chunks <= 1 {
+                        Ok(Some(FfiVideoChunk {
+                            frame_id: chunk.frame_id,
+                            chunk_index: chunk.chunk_index as u32,
+                            total_chunks: chunk.total_chunks as u32,
+                            is_keyframe: chunk.frame_type == FrameType::KeyFrame,
+                            width: chunk.width,
+                            height: chunk.height,
+                            payload: chunk.data,
+                        }))
+                    } else {
+                        let mut assembler = self.video_assembler.lock().unwrap();
+                        if let Some(assembled) = assembler.push_chunk(chunk) {
+                            Ok(Some(FfiVideoChunk {
+                                frame_id: assembled.frame_id,
+                                chunk_index: 0,
+                                total_chunks: 1,
+                                is_keyframe: assembled.frame_type == FrameType::KeyFrame,
+                                width: assembled.width,
+                                height: assembled.height,
+                                payload: assembled.data,
+                            }))
+                        } else {
+                            Ok(None) // Chunk stored; waiting for full frame assembly
+                        }
+                    }
+                }
                 Ok(Err(e)) => Err(ScrDeckError::from(e)),
                 Err(_) => Ok(None), // Timeout, no chunk ready
             }

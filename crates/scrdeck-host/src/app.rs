@@ -64,9 +64,10 @@ pub async fn get_settings_cmd(
 #[cfg(feature = "gui")]
 #[tauri::command]
 pub async fn update_settings_cmd(
-    new_settings: HostSettings,
+    mut new_settings: HostSettings,
     state: tauri::State<'_, AppState>,
 ) -> std::result::Result<(), String> {
+    new_settings.sync_mode();
     let mut settings = state.settings.write().await;
     *settings = new_settings;
     tracing::info!("Updated host settings: {:?}", *settings);
@@ -78,12 +79,15 @@ pub async fn update_settings_cmd(
 pub async fn scan_discovered_devices_cmd() -> std::result::Result<Vec<DiscoveredDeviceDto>, String> {
     let browser = DeviceBrowser::start().map_err(|e| e.to_string())?;
 
-    // Quick scan for active devices on LAN (up to 350ms)
-    let mut devices = Vec::new();
+    // Scan for active devices on LAN (up to 1200ms) with deduplication
+    let mut devices: Vec<DiscoveredDeviceDto> = Vec::new();
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(350) {
-        if let Ok(Some(dev)) = browser.recv_timeout(Duration::from_millis(50)) {
-            devices.push(DiscoveredDeviceDto::from(dev));
+    while start.elapsed() < Duration::from_millis(1200) {
+        if let Ok(Some(dev)) = browser.recv_timeout(Duration::from_millis(100)) {
+            let dto = DiscoveredDeviceDto::from(dev);
+            if !devices.iter().any(|d| d.instance_name == dto.instance_name || (d.addresses == dto.addresses && d.port == dto.port)) {
+                devices.push(dto);
+            }
         }
     }
     let _ = browser.stop();
@@ -97,8 +101,14 @@ pub async fn toggle_input_only_cmd(
     state: tauri::State<'_, AppState>,
 ) -> std::result::Result<(), String> {
     let mut settings = state.settings.write().await;
-    settings.input_only = enabled;
-    tracing::info!("Input-Only mode set to: {enabled}");
+    if enabled {
+        settings.set_display_mode(scrdeck_core::protocol::DisplayMode::InputOnly);
+    } else if settings.display_mode == scrdeck_core::protocol::DisplayMode::InputOnly {
+        settings.set_display_mode(scrdeck_core::protocol::DisplayMode::Extend);
+    } else {
+        settings.input_only = false;
+    }
+    tracing::info!("Input-Only mode set to: {enabled} (display_mode={:?})", settings.display_mode);
     Ok(())
 }
 
@@ -131,6 +141,13 @@ pub fn run_tauri_app(app_state: AppState) {
         .setup(|app| {
             crate::tray::setup_tray(app.handle())?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Keep streaming daemon alive in the system tray when closing the popover window
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_pairing_info_cmd,

@@ -60,10 +60,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let s_name = host_name.clone();
         let clip_poll = Duration::from_millis(args.clipboard_poll_ms);
         let s_tracker = Arc::clone(&tracker);
+        let s_settings = Arc::clone(&settings);
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
             rt.block_on(async move {
-                let server = HostServer::with_tracker(port, s_name, clip_poll, s_tracker);
+                let server =
+                    HostServer::with_settings_and_tracker(port, s_name, clip_poll, s_tracker, s_settings);
                 if let Err(e) = server.run().await {
                     tracing::error!("Host server error: {e}");
                 }
@@ -78,11 +80,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Headless CLI execution mode
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async move {
-        let server = HostServer::with_tracker(
+        let server = HostServer::with_settings_and_tracker(
             args.port,
             host_name,
             Duration::from_millis(args.clipboard_poll_ms),
             tracker,
+            settings,
         );
         server.run().await
     })?;

@@ -1,4 +1,5 @@
 use super::session::handle_client_session;
+use crate::settings::HostSettings;
 use crate::telemetry::{TelemetryMetrics, TelemetryTracker};
 use scrdeck_core::clipboard::ClipboardManager;
 use scrdeck_core::discovery::HostBroadcaster;
@@ -7,19 +8,25 @@ use scrdeck_core::transport::QuicServer;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 pub struct HostServer {
     port: u16,
     device_name: String,
     clipboard_poll: Duration,
     tracker: Arc<TelemetryTracker>,
+    settings: Arc<RwLock<HostSettings>>,
 }
 
 impl HostServer {
     pub fn new(port: u16, device_name: String, clipboard_poll: Duration) -> Self {
-        let metrics = Arc::new(tokio::sync::RwLock::new(TelemetryMetrics::default()));
-        Self::with_tracker(port, device_name, clipboard_poll, Arc::new(TelemetryTracker::new(metrics)))
+        let metrics = Arc::new(RwLock::new(TelemetryMetrics::default()));
+        Self::with_tracker(
+            port,
+            device_name,
+            clipboard_poll,
+            Arc::new(TelemetryTracker::new(metrics)),
+        )
     }
 
     pub fn with_tracker(
@@ -28,11 +35,28 @@ impl HostServer {
         clipboard_poll: Duration,
         tracker: Arc<TelemetryTracker>,
     ) -> Self {
+        Self::with_settings_and_tracker(
+            port,
+            device_name,
+            clipboard_poll,
+            tracker,
+            Arc::new(RwLock::new(HostSettings::default())),
+        )
+    }
+
+    pub fn with_settings_and_tracker(
+        port: u16,
+        device_name: String,
+        clipboard_poll: Duration,
+        tracker: Arc<TelemetryTracker>,
+        settings: Arc<RwLock<HostSettings>>,
+    ) -> Self {
         Self {
             port,
             device_name,
             clipboard_poll,
             tracker,
+            settings,
         }
     }
 
@@ -43,8 +67,16 @@ impl HostServer {
 
         let server = QuicServer::bind(bind_addr)?;
         let local_addr = server.local_addr()?;
+        let usb_relay_port = local_addr.port().checked_add(1).unwrap_or(7879);
 
         tracing::info!("QUIC Transport Server listening on {local_addr}");
+
+        // Start ADB USB TCP-to-UDP relay + auto-reverse watcher
+        let relay_handle = tokio::spawn(crate::usb_tunnel::run_usb_tcp_relay(
+            usb_relay_port,
+            local_addr.port(),
+        ));
+        let adb_handle = tokio::spawn(crate::usb_tunnel::run_adb_reverse_watcher(usb_relay_port));
 
         // Start mDNS Broadcaster
         let instance_name = format!("ScrDeck-{}", self.device_name.replace(' ', "-"));
@@ -86,8 +118,9 @@ impl HostServer {
                             let clipboard = Arc::clone(&clipboard);
                             let poll_interval = self.clipboard_poll;
                             let tracker = Arc::clone(&self.tracker);
+                            let settings = Arc::clone(&self.settings);
                             tokio::spawn(async move {
-                                handle_client_session(conn, clipboard, poll_interval, tracker).await;
+                                handle_client_session(conn, clipboard, poll_interval, tracker, settings).await;
                             });
                         }
                         Err(e) => {
@@ -105,6 +138,8 @@ impl HostServer {
         if let Some(b) = broadcaster {
             let _ = b.stop();
         }
+        relay_handle.abort();
+        adb_handle.abort();
         server.close();
         tracing::info!("ScrDeck Host stopped cleanly.");
         Ok(())

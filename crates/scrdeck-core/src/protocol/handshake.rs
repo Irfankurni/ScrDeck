@@ -3,6 +3,19 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Display pipeline mode requested for a ScrDeck session
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayMode {
+    /// Extend host desktop to client (secondary / virtual display)
+    #[default]
+    Extend,
+    /// Mirror host primary display to client
+    Mirror,
+    /// Input-Only companion mode (disable display video streaming)
+    InputOnly,
+}
+
 /// Device role in the ScrDeck connection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceRole {
@@ -23,6 +36,7 @@ pub struct HandshakeRequest {
     pub screen_width: u32,
     pub screen_height: u32,
     pub scale_factor: f32,
+    pub display_mode: DisplayMode,
 }
 
 /// Handshake response sent in reply to HandshakeRequest
