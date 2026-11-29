@@ -1057,6 +1057,21 @@ mod tests {
         assert_eq!(out3, f3_head);
     }
 
+    fn make_moving_box_frame(w: usize, h: usize, step: usize) -> Vec<u8> {
+        let mut bgra = vec![24u8; w * h * 4];
+        let box_x = (step * 12) % (w.saturating_sub(32).max(1));
+        for y in 40..72.min(h) {
+            for x in box_x..(box_x + 32).min(w) {
+                let idx = (y * w + x) * 4;
+                bgra[idx] = 240;
+                bgra[idx + 1] = 180;
+                bgra[idx + 2] = 40;
+                bgra[idx + 3] = 255;
+            }
+        }
+        bgra
+    }
+
     #[test]
     fn test_active_encoder_initializes() {
         let mut enc = ActiveEncoder::new(320, 240, 320, 240, 30, 5000)
@@ -1065,10 +1080,10 @@ mod tests {
         let mut emitted = 0usize;
         let mut saw_keyframe = false;
         let mut saw_delta = false;
-        for i in 0..12u8 {
-            let bgra = vec![(i.wrapping_mul(20)) & 0xFF; 320 * 240 * 4];
+        for i in 0..12usize {
+            let bgra = make_moving_box_frame(320, 240, i);
             let frame = enc
-                .encode_bgra(&bgra, 320 * 4, 320, 240, i == 0, i as u64 * 16)
+                .encode_bgra(&bgra, 320 * 4, 320, 240, i == 0, i as u64 * 33)
                 .expect("Encode should succeed");
             if !frame.data.is_empty() {
                 emitted += 1;
@@ -1086,10 +1101,36 @@ mod tests {
         // Verify zero-CPU repeat frame works after encoding initial frames
         let prefers_nv12 = enc.prefers_nv12();
         let repeat = enc
-            .encode_repeat(false, 250)
+            .encode_repeat(false, 400)
             .expect("encode_repeat should succeed");
         if prefers_nv12 {
             assert!(!repeat.data.is_empty(), "Expected repeated NV12 frame from ffmpeg");
         }
+    }
+
+    #[test]
+    fn test_openh264_fallback_emits_keyframe_and_delta() {
+        let mut sw = OpenH264Encoder::new(320, 240, 320, 240, 30, 5000)
+            .expect("OpenH264Encoder should initialize");
+        let mut emitted = 0usize;
+        let mut saw_keyframe = false;
+        let mut saw_delta = false;
+        for i in 0..12usize {
+            let bgra = make_moving_box_frame(320, 240, i);
+            let frame = sw
+                .encode_bgra(&bgra, 320 * 4, 320, 240, i == 0, i as u64 * 33)
+                .expect("OpenH264 encode should succeed");
+            if !frame.data.is_empty() {
+                emitted += 1;
+                if frame.is_keyframe {
+                    saw_keyframe = true;
+                } else {
+                    saw_delta = true;
+                }
+            }
+        }
+        assert!(emitted >= 8, "Expected >= 8 emitted OpenH264 frames, got {emitted}");
+        assert!(saw_keyframe, "Expected OpenH264 IDR keyframe");
+        assert!(saw_delta, "Expected OpenH264 P-frame delta");
     }
 }

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+ #!/usr/bin/env bash
 set -euo pipefail
 
 # Build a Debian (.deb) desktop package for scrdeck-host without requiring tauri-cli.
@@ -56,7 +56,7 @@ Priority: optional
 Architecture: ${DPKG_ARCH}
 Maintainer: ScrDeck Team <dev@scrdeck.local>
 Installed-Size: ${INSTALLED_SIZE_KB}
-Depends: ffmpeg, libwebkit2gtk-4.1-0, libayatana-appindicator3-1 | libappindicator3-1, libxdotool2 | libxdo3
+Depends: ffmpeg, libwebkit2gtk-4.1-0, libayatana-appindicator3-1 | libappindicator3-1, libxdotool2 | libxdo3, libxcb-shm0, libxcb-randr0
 Recommends: adb, libva-drm2, va-driver-all | intel-media-va-driver | mesa-va-drivers
 Description: ScrDeck desktop host (GUI + headless QUIC display & input daemon)
  Transforms Android tablets and iPads into an external hardware-accelerated

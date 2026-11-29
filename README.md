@@ -118,6 +118,7 @@ ScrDeck/
   ```bash
   sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
                    patchelf libasound2-dev libx11-dev libxtst-dev libxdo-dev \
+                   libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
                    ffmpeg nasm
   ```
 - **Android Studio / SDK**: Android SDK 34+ & NDK for mobile build

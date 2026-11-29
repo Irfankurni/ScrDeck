@@ -46,7 +46,9 @@
         "depends": [
           "ffmpeg",
           "libwebkit2gtk-4.1-0",
-          "libayatana-appindicator3-1 | libappindicator3-1"
+          "libayatana-appindicator3-1 | libappindicator3-1",
+          "libxcb-shm0",
+          "libxcb-randr0"
         ],
         "recommends": [
           "adb",
