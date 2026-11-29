@@ -33,6 +33,7 @@ class _QrScannerModalState extends State<QrScannerModal> {
     _controller = MobileScannerController(
       detectionSpeed: DetectionSpeed.noDuplicates,
       facing: CameraFacing.back,
+      formats: const [BarcodeFormat.qrCode],
       torchEnabled: false,
     );
   }
@@ -51,12 +52,11 @@ class _QrScannerModalState extends State<QrScannerModal> {
     for (final barcode in barcodes) {
       final raw = barcode.rawValue;
       if (raw != null && raw.isNotEmpty) {
-        _hasScanned = true;
-        HapticFeedback.heavyImpact();
-
-        // Parse scrdeck:// URI or fallback IP:PORT
+        // Parse scrdeck:// URI or fallback IP:PORT before latching _hasScanned
         final result = _parseQrContent(raw);
         if (result != null && mounted) {
+          _hasScanned = true;
+          HapticFeedback.heavyImpact();
           Navigator.pop(context, result);
           return;
         }

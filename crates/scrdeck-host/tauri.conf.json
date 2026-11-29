@@ -12,9 +12,12 @@
       {
         "label": "main",
         "title": "ScrDeck",
-        "width": 380,
-        "height": 540,
-        "resizable": false,
+        "width": 880,
+        "height": 580,
+        "minWidth": 740,
+        "minHeight": 500,
+        "resizable": true,
+        "decorations": false,
         "fullscreen": false,
         "visible": true,
         "center": true

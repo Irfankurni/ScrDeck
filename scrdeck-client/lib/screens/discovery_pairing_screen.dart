@@ -4,8 +4,61 @@ import 'package:flutter/services.dart';
 import '../models/host_device.dart';
 import '../services/native_bridge.dart';
 import '../theme/scrdeck_theme.dart';
+import '../widgets/qr_scanner_modal.dart';
 import 'display_hud_screen.dart';
 import 'input_only_deck_screen.dart';
+
+/// Precision dual-display hardware mark matching the ScrDeck app icon.
+class _ScrDeckBrandMark extends StatelessWidget {
+  final double size;
+  const _ScrDeckBrandMark({this.size = 22});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _ScrDeckBrandPainter(),
+    );
+  }
+}
+
+class _ScrDeckBrandPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final amberStroke = Paint()
+      ..color = ScrDeckTheme.amber
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0 * s;
+    final cyanFill = Paint()
+      ..color = ScrDeckTheme.bgElevated
+      ..style = PaintingStyle.fill;
+    final cyanStroke = Paint()
+      ..color = ScrDeckTheme.cyan
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0 * s;
+
+    // Host display (amber)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(2.5 * s, 4.0 * s, 12.5 * s, 9.0 * s),
+        Radius.circular(2.0 * s),
+      ),
+      amberStroke,
+    );
+
+    // Mobile deck display (cyan)
+    final deckRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(9.5 * s, 9.5 * s, 11.5 * s, 10.5 * s),
+      Radius.circular(2.2 * s),
+    );
+    canvas.drawRRect(deckRect, cyanFill);
+    canvas.drawRRect(deckRect, cyanStroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
 
 /// Screen 1: Discovery & Pairing Screen
 /// - Auto-discovered mDNS Host List (PC / Mac / Linux)
@@ -71,7 +124,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     });
   }
 
-  Future<void> _connectToHost(HostDevice host) async {
+  Future<void> _connectToHost(HostDevice host, {String pin = '849201'}) async {
     HapticFeedback.heavyImpact();
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -89,7 +142,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     final bool success = await NativeBridge.instance.connectHost(
       ip: host.ip,
       port: host.port,
-      pin: '849201',
+      pin: pin,
       mode: selectedMode,
     );
 
@@ -130,6 +183,19 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _openQrScanner() async {
+    HapticFeedback.lightImpact();
+    final QrPairingResult? result = await Navigator.push<QrPairingResult>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const QrScannerModal(),
+        fullscreenDialog: true,
+      ),
+    );
+    if (!mounted || result == null) return;
+    await _connectToHost(result.host, pin: result.pin);
   }
 
   void _showManualConnectDialog() {
@@ -213,6 +279,9 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
                   connectionType: HostConnectionType.manual,
                   latencyMs: 10.0,
                 ),
+                pin: pinController.text.trim().isNotEmpty
+                    ? pinController.text.trim()
+                    : '849201',
               );
             },
             child: Text('CONNECT', style: ScrDeckTheme.monoStyle(color: Colors.black, fontWeight: FontWeight.w700)),
@@ -229,8 +298,8 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
       appBar: AppBar(
         title: Row(
           children: [
-            const Text('⚡', style: TextStyle(color: ScrDeckTheme.amber, fontSize: 18)),
-            const SizedBox(width: 6),
+            const _ScrDeckBrandMark(size: 22),
+            const SizedBox(width: 8),
             Text(
               'SCRDECK',
               style: ScrDeckTheme.monoStyle(
@@ -264,12 +333,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
           IconButton(
             icon: const Icon(Icons.qr_code_scanner, color: ScrDeckTheme.amber),
             tooltip: 'Scan QR Code from PC',
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Kamera Scanner QR Code Aktif...')),
-              );
-            },
+            onPressed: _openQrScanner,
           ),
           // Manual IP Connect Action
           IconButton(

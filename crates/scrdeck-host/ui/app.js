@@ -1,7 +1,5 @@
 /**
- * ScrDeck Host Controller
- * Precision Hardware Utility — Desktop Popover
- * 
+ * ScrDeck Desktop Host Controller
  * Preserves 100% of Tauri v2 IPC contracts:
  * - get_pairing_info_cmd
  * - get_settings_cmd
@@ -9,44 +7,53 @@
  * - scan_discovered_devices_cmd
  * - toggle_input_only_cmd
  * - toggle_clipboard_cmd
+ * - get_telemetry_cmd
  */
 
-// Global error reporter to help diagnose WebKitGTK / WebView errors
 window.addEventListener('error', (event) => {
   console.error('[ScrDeck Frontend Exception]', event.message, 'at', event.filename, ':', event.lineno);
 });
 
-// Mock fallback logic
+const VIEW_META = {
+  'view-overview': {
+    title: 'Overview',
+    subtitle: 'Live display pipeline, quick-pair QR, and peer status',
+  },
+  'view-pairing': {
+    title: 'Pairing & Peers',
+    subtitle: 'QR pairing, 6-digit session PIN, and Direct USB transport',
+  },
+  'view-stream': {
+    title: 'Stream & Input',
+    subtitle: 'Framerate pacing, video bitrate, and Input-Only mode',
+  },
+  'view-clipboard': {
+    title: 'Clipboard',
+    subtitle: 'Universal bidirectional clipboard synchronization',
+  },
+};
+
+const THEMES = ['auto', 'dark', 'light'];
+
 async function mockInvoke(cmd, args) {
-  console.log(`[IPC Mock Fallback] ${cmd}`, args);
   if (cmd === 'get_pairing_info_cmd') {
     return {
       ip: '192.168.1.10',
       port: 7878,
       pin: '849201',
-      uri: 'scrdeck://192.168.1.10:7878?pin=849201',
+      uri: 'scrdeck://connect?ip=192.168.1.10&port=7878&pin=849201&name=ScrDeck-Host',
       qr_svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
-        <rect width="100" height="100" fill="#000000"/>
-        <!-- QR Positioning Finder Outer & Inner -->
-        <path fill="#ffffff" d="M10,10 h30 v30 h-30 z M15,15 v20 h20 v-20 z M20,20 h10 v10 h-10 z"/>
-        <path fill="#ffffff" d="M60,10 h30 v30 h-30 z M65,15 v20 h20 v-20 z M70,20 h10 v10 h-10 z"/>
-        <path fill="#ffffff" d="M10,60 h30 v30 h-30 z M15,65 v20 h20 v-20 z M20,70 h10 v10 h-10 z"/>
-        <!-- Data Matrix Modules -->
-        <rect x="46" y="14" width="8" height="8" fill="#ffffff"/>
-        <rect x="46" y="26" width="8" height="8" fill="#ffffff"/>
-        <rect x="46" y="38" width="8" height="8" fill="#ffffff"/>
-        <rect x="14" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="26" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="38" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="46" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="58" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="70" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="82" y="46" width="8" height="8" fill="#ffffff"/>
-        <rect x="58" y="58" width="8" height="8" fill="#ffffff"/>
-        <rect x="74" y="58" width="8" height="8" fill="#ffffff"/>
-        <rect x="58" y="74" width="8" height="8" fill="#ffffff"/>
-        <rect x="74" y="74" width="8" height="8" fill="#ffffff"/>
-        <rect x="82" y="82" width="8" height="8" fill="#ffffff"/>
+        <rect width="100" height="100" fill="#ffffff"/>
+        <path fill="#090d16" d="M10,10 h30 v30 h-30 z M15,15 v20 h20 v-20 z M20,20 h10 v10 h-10 z"/>
+        <path fill="#090d16" d="M60,10 h30 v30 h-30 z M65,15 v20 h20 v-20 z M70,20 h10 v10 h-10 z"/>
+        <path fill="#090d16" d="M10,60 h30 v30 h-30 z M15,65 v20 h20 v-20 z M20,70 h10 v10 h-10 z"/>
+        <rect x="46" y="14" width="8" height="8" fill="#090d16"/>
+        <rect x="46" y="28" width="8" height="8" fill="#090d16"/>
+        <rect x="14" y="46" width="8" height="8" fill="#090d16"/>
+        <rect x="46" y="46" width="8" height="8" fill="#090d16"/>
+        <rect x="70" y="46" width="8" height="8" fill="#090d16"/>
+        <rect x="58" y="58" width="8" height="8" fill="#090d16"/>
+        <rect x="74" y="74" width="8" height="8" fill="#090d16"/>
       </svg>`,
     };
   }
@@ -54,6 +61,7 @@ async function mockInvoke(cmd, args) {
     return {
       fps: 60,
       bitrate_kbps: 15000,
+      display_mode: 'extend',
       input_only: false,
       clipboard_sync_enabled: true,
       server_running: true,
@@ -69,7 +77,7 @@ async function mockInvoke(cmd, args) {
       bitrate_kbps: 0,
       client_name: null,
       client_os: null,
-      connection_type: "STANDBY",
+      connection_type: 'STANDBY',
       is_streaming: false,
       frames_sent: 0,
       bytes_sent: 0,
@@ -86,7 +94,6 @@ async function mockInvoke(cmd, args) {
   return null;
 }
 
-// Resilient invoke helper supporting Tauri v2 global API with safe fallback
 async function invoke(cmd, args = {}) {
   try {
     if (typeof window !== 'undefined' && window.__TAURI__) {
@@ -103,7 +110,6 @@ async function invoke(cmd, args = {}) {
   return mockInvoke(cmd, args);
 }
 
-// Current Host State
 let currentSettings = {
   fps: 60,
   bitrate_kbps: 15000,
@@ -113,20 +119,30 @@ let currentSettings = {
   server_running: true,
 };
 
+const PAIRING_ROTATE_SECONDS = 180;
+
 let currentPairingInfo = null;
-let currentMode = 'extend'; // 'extend' | 'mirror' | 'input'
+let pairingRemainingSecs = PAIRING_ROTATE_SECONDS;
+let currentMode = 'extend';
 let isPrivacyMuted = false;
 let currentClientName = null;
 let currentClientOs = null;
-
-// DOM Element references (populated on setup)
 let dom = {};
 
 function cacheDomElements() {
   dom = {
     hostStatusPill: document.getElementById('hostStatusPill'),
-    statusLed: document.getElementById('statusLed'),
     statusText: document.getElementById('statusText'),
+    sidebarClientName: document.getElementById('sidebarClientName'),
+    sidebarConnType: document.getElementById('sidebarConnType'),
+    connTypeBadge: document.getElementById('connTypeBadge'),
+    workspaceTitle: document.getElementById('workspaceTitle'),
+    workspaceSubtitle: document.getElementById('workspaceSubtitle'),
+    btnThemeToggle: document.getElementById('btnThemeToggle'),
+    themeLabel: document.getElementById('themeLabel'),
+    btnWinMinimize: document.getElementById('btnWinMinimize'),
+    btnWinMaximize: document.getElementById('btnWinMaximize'),
+    btnWinClose: document.getElementById('btnWinClose'),
     telemFps: document.getElementById('telemFps'),
     telemLatency: document.getElementById('telemLatency'),
     telemBitrate: document.getElementById('telemBitrate'),
@@ -134,13 +150,19 @@ function cacheDomElements() {
     clientName: document.getElementById('clientName'),
     clientSub: document.getElementById('clientSub'),
     qrContainer: document.getElementById('qrContainer'),
+    overviewQrContainer: document.getElementById('overviewQrContainer'),
     hostAddress: document.getElementById('hostAddress'),
+    overviewHostAddress: document.getElementById('overviewHostAddress'),
     pinDisplay: document.getElementById('pinDisplay'),
+    overviewPinDisplay: document.getElementById('overviewPinDisplay'),
+    pairingCountdown: document.getElementById('pairingCountdown'),
+    overviewPairingCountdown: document.getElementById('overviewPairingCountdown'),
     btnCopyEndpoint: document.getElementById('btnCopyEndpoint'),
     copyEndpointText: document.getElementById('copyEndpointText'),
+    btnCopyEndpointOverview: document.getElementById('btnCopyEndpointOverview'),
+    copyEndpointTextOverview: document.getElementById('copyEndpointTextOverview'),
     toggleClipboard: document.getElementById('toggleClipboard'),
     btnPrivacyMute: document.getElementById('btnPrivacyMute'),
-    privacyIcon: document.getElementById('privacyIcon'),
     privacyMuteLabel: document.getElementById('privacyMuteLabel'),
     clipSyncStatus: document.getElementById('clipSyncStatus'),
     clipSnippet: document.getElementById('clipSnippet'),
@@ -153,47 +175,88 @@ function cacheDomElements() {
     btnScanRefresh: document.getElementById('btnScanRefresh'),
     peerList: document.getElementById('peerList'),
     footerRam: document.getElementById('footerRam'),
-    tabButtons: document.querySelectorAll('.nav-tab-btn'),
+    navButtons: document.querySelectorAll('.nav-item'),
     viewPanels: document.querySelectorAll('.view-panel'),
   };
 }
 
-// ================= TAB NAVIGATION =================
-function switchTab(targetTabId) {
-  if (!dom.tabButtons) return;
-  dom.tabButtons.forEach(btn => {
-    const isTarget = btn.getAttribute('data-tab') === targetTabId;
-    btn.classList.toggle('active', isTarget);
-  });
-  dom.viewPanels.forEach(panel => {
-    const isTarget = panel.id === targetTabId;
-    panel.classList.toggle('active', isTarget);
-  });
+function applyTheme(theme) {
+  const valid = THEMES.includes(theme) ? theme : 'auto';
+  document.documentElement.setAttribute('data-theme', valid);
+  try {
+    localStorage.setItem('scrdeck-theme', valid);
+  } catch (_) {}
+  if (dom.themeLabel) {
+    const label = valid.charAt(0).toUpperCase() + valid.slice(1);
+    dom.themeLabel.textContent = `Theme: ${label}`;
+  }
 }
 
-// ================= LOAD DATA FROM TAURI / MOCK =================
+function initTheme() {
+  let saved = 'auto';
+  try {
+    saved = localStorage.getItem('scrdeck-theme') || 'auto';
+  } catch (_) {}
+  applyTheme(saved);
+}
+
+function switchView(targetViewId) {
+  if (!dom.navButtons) return;
+  dom.navButtons.forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-view') === targetViewId);
+  });
+  dom.viewPanels.forEach((panel) => {
+    panel.classList.toggle('active', panel.id === targetViewId);
+  });
+  const meta = VIEW_META[targetViewId];
+  if (meta) {
+    if (dom.workspaceTitle) dom.workspaceTitle.textContent = meta.title;
+    if (dom.workspaceSubtitle) dom.workspaceSubtitle.textContent = meta.subtitle;
+  }
+}
+
+function renderPinCells(container, pinStr) {
+  if (!container) return;
+  container.innerHTML = '';
+  for (const ch of pinStr) {
+    const span = document.createElement('span');
+    span.className = 'pin-cell';
+    span.textContent = ch;
+    container.appendChild(span);
+  }
+}
+
+function formatCountdown(secs) {
+  const s = Math.max(0, secs);
+  const mins = String(Math.floor(s / 60)).padStart(2, '0');
+  const rem = String(s % 60).padStart(2, '0');
+  return `Rotates ${mins}:${rem}`;
+}
+
+function updatePairingCountdownUI() {
+  const label = formatCountdown(pairingRemainingSecs);
+  if (dom.pairingCountdown) dom.pairingCountdown.textContent = label;
+  if (dom.overviewPairingCountdown) dom.overviewPairingCountdown.textContent = label;
+}
+
 async function loadPairingInfo() {
   try {
     const info = await invoke('get_pairing_info_cmd');
     if (info) {
       currentPairingInfo = info;
-      if (dom.hostAddress) dom.hostAddress.textContent = `${info.ip}:${info.port}`;
+      pairingRemainingSecs = PAIRING_ROTATE_SECONDS;
+      updatePairingCountdownUI();
+      const endpoint = `${info.ip}:${info.port}`;
+      if (dom.hostAddress) dom.hostAddress.textContent = endpoint;
+      if (dom.overviewHostAddress) dom.overviewHostAddress.textContent = endpoint;
 
-      // Render segmented PIN digits
-      if (dom.pinDisplay) {
-        const pinStr = (info.pin || '------').padEnd(6, '-');
-        dom.pinDisplay.innerHTML = '';
-        for (const char of pinStr) {
-          const span = document.createElement('span');
-          span.className = 'pin-cell';
-          span.textContent = char;
-          dom.pinDisplay.appendChild(span);
-        }
-      }
+      const pinStr = (info.pin || '------').padEnd(6, '-');
+      renderPinCells(dom.pinDisplay, pinStr);
+      renderPinCells(dom.overviewPinDisplay, pinStr);
 
-      // Render QR Code SVG
-      if (info.qr_svg && dom.qrContainer) {
-        dom.qrContainer.innerHTML = info.qr_svg;
+      if (info.qr_svg) {
+        if (dom.qrContainer) dom.qrContainer.innerHTML = info.qr_svg;
+        if (dom.overviewQrContainer) dom.overviewQrContainer.innerHTML = info.qr_svg;
       }
     }
   } catch (err) {
@@ -214,26 +277,22 @@ async function loadSettings() {
 }
 
 function applySettingsToUI() {
-  // Update Framerate Pills
-  document.querySelectorAll('#fpsGroup .preset-pill').forEach(pill => {
+  document.querySelectorAll('#fpsGroup .preset-pill').forEach((pill) => {
     const fps = parseInt(pill.getAttribute('data-fps'), 10);
-    const isActive = fps === currentSettings.fps;
-    pill.classList.toggle('active', isActive);
+    pill.classList.toggle('active', fps === currentSettings.fps);
   });
   if (dom.fpsCurrentBadge) dom.fpsCurrentBadge.textContent = `${currentSettings.fps} FPS`;
-  if (dom.telemFps) dom.telemFps.textContent = currentSettings.input_only ? '0.0' : `${currentSettings.fps}.0`;
+  if (dom.telemFps && !currentClientName) {
+    dom.telemFps.textContent = '0.0';
+  }
 
-  // Update Bitrate
   const mbps = Math.round(currentSettings.bitrate_kbps / 1000);
   if (dom.bitrateSlider) dom.bitrateSlider.value = mbps;
   if (dom.bitrateValue) dom.bitrateValue.textContent = `${mbps} Mbps`;
-  if (dom.telemBitrate) dom.telemBitrate.textContent = currentSettings.input_only ? '0.0' : `${mbps}.0`;
 
-  // Update Toggles
   if (dom.toggleInputOnly) dom.toggleInputOnly.checked = currentSettings.input_only;
   if (dom.toggleClipboard) dom.toggleClipboard.checked = currentSettings.clipboard_sync_enabled;
 
-  // Sync Mode buttons
   if (currentSettings.input_only || currentSettings.display_mode === 'input_only') {
     setActiveMode('input', false);
   } else if (currentSettings.display_mode === 'mirror') {
@@ -242,7 +301,6 @@ function applySettingsToUI() {
     setActiveMode('extend', false);
   }
 
-  // Sync Status Pill
   if (dom.hostStatusPill && dom.statusText) {
     if (currentSettings.server_running) {
       dom.hostStatusPill.classList.remove('inactive');
@@ -264,11 +322,10 @@ async function saveSettings() {
   }
 }
 
-// ================= DISPLAY MODE CONTROLS =================
 function setActiveMode(mode, save = true) {
   currentMode = mode;
   if (dom.modeButtons) {
-    dom.modeButtons.forEach(btn => {
+    dom.modeButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
     });
   }
@@ -295,9 +352,6 @@ function setActiveMode(mode, save = true) {
       }
       saveSettings();
     }
-    if (dom.telemFps) dom.telemFps.textContent = `${currentSettings.fps}.0`;
-    const mbps = Math.round(currentSettings.bitrate_kbps / 1000);
-    if (dom.telemBitrate) dom.telemBitrate.textContent = `${mbps}.0`;
 
     if (dom.clientSub) {
       if (currentClientName) {
@@ -305,45 +359,41 @@ function setActiveMode(mode, save = true) {
           ? `${currentClientOs || 'Client'} • Screen Extender Active`
           : `${currentClientOs || 'Client'} • Screen Mirror Active`;
       } else {
+        const port = currentPairingInfo ? currentPairingInfo.port : 7878;
         dom.clientSub.textContent = mode === 'extend'
-          ? 'Screen Extender Mode (Ready)'
-          : 'Screen Mirror Mode (Ready)';
+          ? `Screen Extender Ready on port ${port}`
+          : `Screen Mirror Ready on port ${port}`;
       }
     }
   }
 }
 
-// ================= CLIPBOARD & PRIVACY CONTROLS =================
 function updateClipboardUI() {
   if (!dom.btnPrivacyMute || !dom.clipSyncStatus) return;
 
   if (isPrivacyMuted) {
     dom.btnPrivacyMute.classList.add('muted');
-    if (dom.privacyIcon) dom.privacyIcon.textContent = '🔒';
-    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'RESUME SYNC';
-    dom.clipSyncStatus.textContent = '○ PRIVACY MUTED';
+    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'Resume Sync';
+    dom.clipSyncStatus.textContent = 'PRIVACY MUTED';
     dom.clipSyncStatus.className = 'clip-status-indicator muted';
   } else if (currentSettings.clipboard_sync_enabled) {
     dom.btnPrivacyMute.classList.remove('muted');
-    if (dom.privacyIcon) dom.privacyIcon.textContent = '🔕';
-    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'PAUSE PRIVACY';
-    dom.clipSyncStatus.textContent = '● SYNC ON';
+    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'Pause Privacy';
+    dom.clipSyncStatus.textContent = 'SYNC ON';
     dom.clipSyncStatus.className = 'clip-status-indicator';
   } else {
     dom.btnPrivacyMute.classList.remove('muted');
-    if (dom.privacyIcon) dom.privacyIcon.textContent = '🔕';
-    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'PAUSE PRIVACY';
-    dom.clipSyncStatus.textContent = '○ DISABLED';
+    if (dom.privacyMuteLabel) dom.privacyMuteLabel.textContent = 'Pause Privacy';
+    dom.clipSyncStatus.textContent = 'DISABLED';
     dom.clipSyncStatus.className = 'clip-status-indicator muted';
   }
 }
 
-// ================= DISCOVERY SCAN =================
 async function scanPeers() {
   if (!dom.peerList) return;
   dom.peerList.innerHTML = `
     <div class="peer-item">
-      <span class="peer-dot" style="background:#f59e0b;"></span>
+      <span class="peer-dot" style="background:var(--color-amber);"></span>
       <span class="peer-name">Scanning mDNS on LAN...</span>
     </div>
   `;
@@ -352,14 +402,14 @@ async function scanPeers() {
     if (!devices || devices.length === 0) {
       dom.peerList.innerHTML = `
         <div class="peer-item">
-          <span class="peer-name" style="color:var(--text-muted);">No other ScrDeck peers detected.</span>
+          <span class="peer-name muted-text">No other ScrDeck peers detected on LAN.</span>
         </div>
       `;
       return;
     }
 
     dom.peerList.innerHTML = '';
-    devices.forEach(dev => {
+    devices.forEach((dev) => {
       const item = document.createElement('div');
       item.className = 'peer-item';
       const ip = dev.addresses && dev.addresses.length > 0 ? dev.addresses[0] : '192.168.1.x';
@@ -379,31 +429,82 @@ async function scanPeers() {
   }
 }
 
-// ================= SETUP ALL EVENT LISTENERS =================
+function bindCopyEndpoint(buttonEl, labelEl, sourceEl) {
+  if (!buttonEl) return;
+  buttonEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    const text = sourceEl ? sourceEl.textContent : '';
+    if (navigator.clipboard && text) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    if (labelEl) {
+      labelEl.textContent = 'Copied';
+      setTimeout(() => {
+        labelEl.textContent = 'Copy';
+      }, 1500);
+    }
+  });
+}
+
 function setupEventListeners() {
-  // Tabs
-  if (dom.tabButtons) {
-    dom.tabButtons.forEach(btn => {
+  if (dom.navButtons) {
+    dom.navButtons.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        const targetTab = btn.getAttribute('data-tab');
-        switchTab(targetTab);
+        switchView(btn.getAttribute('data-view'));
       });
     });
   }
 
-  // Display Mode Buttons
+  if (dom.btnThemeToggle) {
+    dom.btnThemeToggle.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme') || 'auto';
+      const next = THEMES[(THEMES.indexOf(current) + 1) % THEMES.length];
+      applyTheme(next);
+    });
+  }
+
+  // Custom in-app window controls (Tauri v2 frameless window)
+  const getTauriWindow = () => {
+    if (typeof window !== 'undefined' && window.__TAURI__ && window.__TAURI__.window) {
+      if (typeof window.__TAURI__.window.getCurrentWindow === 'function') {
+        return window.__TAURI__.window.getCurrentWindow();
+      }
+      if (window.__TAURI__.window.appWindow) {
+        return window.__TAURI__.window.appWindow;
+      }
+    }
+    return null;
+  };
+
+  if (dom.btnWinMinimize) {
+    dom.btnWinMinimize.addEventListener('click', () => {
+      const win = getTauriWindow();
+      if (win) win.minimize().catch((e) => console.warn('minimize failed:', e));
+    });
+  }
+  if (dom.btnWinMaximize) {
+    dom.btnWinMaximize.addEventListener('click', () => {
+      const win = getTauriWindow();
+      if (win) win.toggleMaximize().catch((e) => console.warn('toggleMaximize failed:', e));
+    });
+  }
+  if (dom.btnWinClose) {
+    dom.btnWinClose.addEventListener('click', () => {
+      const win = getTauriWindow();
+      if (win) win.close().catch((e) => console.warn('close failed:', e));
+    });
+  }
+
   if (dom.modeButtons) {
-    dom.modeButtons.forEach(btn => {
+    dom.modeButtons.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        const mode = btn.getAttribute('data-mode');
-        setActiveMode(mode, true);
+        setActiveMode(btn.getAttribute('data-mode'), true);
       });
     });
   }
 
-  // Clipboard toggle
   if (dom.toggleClipboard) {
     dom.toggleClipboard.addEventListener('change', async (e) => {
       currentSettings.clipboard_sync_enabled = e.target.checked;
@@ -413,7 +514,6 @@ function setupEventListeners() {
     });
   }
 
-  // Privacy Mute Button
   if (dom.btnPrivacyMute) {
     dom.btnPrivacyMute.addEventListener('click', (e) => {
       e.preventDefault();
@@ -422,36 +522,29 @@ function setupEventListeners() {
     });
   }
 
-  // FPS Presets
   if (dom.fpsGroup) {
     dom.fpsGroup.addEventListener('click', (e) => {
       const pill = e.target.closest('.preset-pill');
       if (pill) {
         e.preventDefault();
-        const fps = parseInt(pill.getAttribute('data-fps'), 10);
-        currentSettings.fps = fps;
+        currentSettings.fps = parseInt(pill.getAttribute('data-fps'), 10);
         applySettingsToUI();
         saveSettings();
       }
     });
   }
 
-  // Bitrate Slider
   if (dom.bitrateSlider) {
     dom.bitrateSlider.addEventListener('input', (e) => {
       const mbps = parseInt(e.target.value, 10);
       if (dom.bitrateValue) dom.bitrateValue.textContent = `${mbps} Mbps`;
       currentSettings.bitrate_kbps = mbps * 1000;
-      if (!currentSettings.input_only && dom.telemBitrate) {
-        dom.telemBitrate.textContent = `${mbps}.0`;
-      }
     });
     dom.bitrateSlider.addEventListener('change', () => {
       saveSettings();
     });
   }
 
-  // Input-Only Mode Switch
   if (dom.toggleInputOnly) {
     dom.toggleInputOnly.addEventListener('change', async (e) => {
       const enabled = e.target.checked;
@@ -462,24 +555,9 @@ function setupEventListeners() {
     });
   }
 
-  // Copy Endpoint
-  if (dom.btnCopyEndpoint) {
-    dom.btnCopyEndpoint.addEventListener('click', (e) => {
-      e.preventDefault();
-      const text = dom.hostAddress ? dom.hostAddress.textContent : '';
-      if (navigator.clipboard && text) {
-        navigator.clipboard.writeText(text).catch(() => {});
-      }
-      if (dom.copyEndpointText) {
-        dom.copyEndpointText.textContent = 'COPIED!';
-        setTimeout(() => {
-          dom.copyEndpointText.textContent = 'COPY';
-        }, 1600);
-      }
-    });
-  }
+  bindCopyEndpoint(dom.btnCopyEndpoint, dom.copyEndpointText, dom.hostAddress);
+  bindCopyEndpoint(dom.btnCopyEndpointOverview, dom.copyEndpointTextOverview, dom.overviewHostAddress);
 
-  // Scan Refresh
   if (dom.btnScanRefresh) {
     dom.btnScanRefresh.addEventListener('click', (e) => {
       e.preventDefault();
@@ -488,18 +566,10 @@ function setupEventListeners() {
   }
 }
 
-// ================= LIVE TELEMETRY TICKER =================
 function startTelemetryTicker() {
   let counter = 0;
-  const mockSnippets = [
-    { text: 'https://github.com/rust-lang/rust', time: '2s ago' },
-    { text: 'cargo check -p scrdeck-core', time: '14s ago' },
-    { text: 'git commit -m "feat(ui): precision hardware aesthetic"', time: '45s ago' },
-    { text: 'ScrDeck Protocol Initialized', time: '1m ago' },
-  ];
 
   setInterval(async () => {
-    // 1. Fetch live telemetry metrics from Rust backend pipeline
     try {
       const telem = await invoke('get_telemetry_cmd');
       if (telem) {
@@ -507,24 +577,22 @@ function startTelemetryTicker() {
           currentClientName = telem.client_name;
           currentClientOs = telem.client_os;
           if (dom.clientName) dom.clientName.textContent = telem.client_name;
+          if (dom.sidebarClientName) dom.sidebarClientName.textContent = telem.client_name;
           if (dom.clientSub) {
             dom.clientSub.textContent = `${telem.client_os || 'Client'} • ${telem.is_streaming ? 'Screen Extender Active' : 'Touchpad Active'}`;
           }
+          const connLabel = telem.connection_type || 'CONNECTED';
+          if (dom.sidebarConnType) dom.sidebarConnType.textContent = connLabel;
           if (dom.connTypeBadge) {
-            dom.connTypeBadge.textContent = telem.connection_type || 'CONNECTED';
-            dom.connTypeBadge.className = (telem.connection_type && telem.connection_type.includes('USB'))
+            dom.connTypeBadge.textContent = connLabel;
+            dom.connTypeBadge.className = connLabel.includes('USB')
               ? 'hw-badge hw-badge-usb'
               : 'hw-badge hw-badge-wifi';
           }
 
-          // Apply actual encoder FPS, RTT latency (ms), and actual bitrate (Mb/s)
           if (!currentSettings.input_only) {
-            if (dom.telemFps) {
-              dom.telemFps.textContent = (telem.fps || currentSettings.fps).toFixed(1);
-            }
-            if (dom.telemLatency) {
-              dom.telemLatency.textContent = (telem.latency_ms || 12.0).toFixed(1);
-            }
+            if (dom.telemFps) dom.telemFps.textContent = (telem.fps || currentSettings.fps).toFixed(1);
+            if (dom.telemLatency) dom.telemLatency.textContent = (telem.latency_ms || 12.0).toFixed(1);
             if (dom.telemBitrate) {
               const kbps = telem.bitrate_kbps || currentSettings.bitrate_kbps;
               dom.telemBitrate.textContent = (kbps / 1000).toFixed(1);
@@ -535,10 +603,11 @@ function startTelemetryTicker() {
             if (dom.telemLatency) dom.telemLatency.textContent = (telem.latency_ms || 4.2).toFixed(1);
           }
         } else {
-          // No client connected (Standby state)
           currentClientName = null;
           currentClientOs = null;
-          if (dom.clientName) dom.clientName.textContent = 'NO CLIENT CONNECTED';
+          if (dom.clientName) dom.clientName.textContent = 'No Client Connected';
+          if (dom.sidebarClientName) dom.sidebarClientName.textContent = 'No client connected';
+          if (dom.sidebarConnType) dom.sidebarConnType.textContent = 'STANDBY';
           if (dom.clientSub) {
             const port = currentPairingInfo ? currentPairingInfo.port : 7878;
             dom.clientSub.textContent = `Waiting for connection on port ${port}...`;
@@ -556,24 +625,24 @@ function startTelemetryTicker() {
       console.debug('Telemetry poll error:', err);
     }
 
-    // RAM usage jitter simulation (stays strictly well below 60 MB)
     const ramVal = (24.2 + (Math.sin(counter) * 0.6)).toFixed(1);
     if (dom.footerRam) dom.footerRam.textContent = `HOST RAM: ${ramVal} MB`;
 
-    const isRunningInTauri = typeof window !== 'undefined' && !!window.__TAURI__;
-    if (!isRunningInTauri && counter % 10 === 0 && !isPrivacyMuted) {
-      const item = mockSnippets[(counter / 10) % mockSnippets.length];
-      if (dom.clipSnippet) dom.clipSnippet.textContent = item.text;
-      if (dom.clipTime) dom.clipTime.textContent = item.time;
+    // Auto-rotate pairing PIN & QR code every 3 minutes
+    pairingRemainingSecs -= 1;
+    if (pairingRemainingSecs <= 0) {
+      loadPairingInfo();
+    } else {
+      updatePairingCountdownUI();
     }
 
     counter++;
   }, 1000);
 }
 
-// ================= INITIALIZATION =================
 function init() {
   cacheDomElements();
+  initTheme();
   setupEventListeners();
   loadPairingInfo();
   loadSettings();
