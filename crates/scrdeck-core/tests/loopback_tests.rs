@@ -139,6 +139,7 @@ async fn test_quic_dual_channel_loopback() {
         screen_height: 1080,
         scale_factor: 2.0,
         display_mode: DisplayMode::Extend,
+        pairing_pin: None,
     };
 
     DualChannelConnection::send_handshake_request(&mut hs_send, &req)
@@ -236,4 +237,43 @@ async fn test_quic_dual_channel_loopback() {
     // Verify server task finished successfully and received all HID inputs
     let received_inputs = server_task.await.expect("Server task panicked");
     assert_eq!(received_inputs, sent_inputs);
+}
+
+#[tokio::test]
+async fn test_quic_tls_fingerprint_pinning() {
+    let server = QuicServer::bind("127.0.0.1:0".parse().unwrap())
+        .expect("Failed to bind QuicServer");
+    let server_addr = server.local_addr().unwrap();
+    let real_fp = server.cert_fingerprint().to_string();
+    assert_eq!(real_fp.len(), 64);
+
+    let accept_task = tokio::spawn(async move {
+        loop {
+            if server.accept().await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Matching fingerprint must succeed
+    let good_client = QuicClient::bind_with_fingerprint(
+        "127.0.0.1:0".parse().unwrap(),
+        Some(real_fp),
+    )
+    .expect("Failed to bind good_client");
+    let conn = good_client
+        .connect(server_addr, "localhost")
+        .await
+        .expect("Matching fingerprint should connect");
+    conn.close(0, "pin_ok");
+
+    // Mismatched fingerprint must fail TLS verification
+    let bad_client = QuicClient::bind_with_fingerprint(
+        "127.0.0.1:0".parse().unwrap(),
+        Some("0".repeat(64)),
+    )
+    .expect("Failed to bind bad_client");
+    assert!(bad_client.connect(server_addr, "localhost").await.is_err());
+
+    accept_task.abort();
 }

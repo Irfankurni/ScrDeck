@@ -32,10 +32,25 @@ fn url_encode_component(input: &str) -> String {
 
 /// Generates pairing information including LAN IP, 6-digit PIN, and an SVG QR code
 pub fn generate_pairing_info(port: u16, host_name: &str) -> PairingInfo {
+    generate_pairing_info_with_fingerprint(port, host_name, None)
+}
+
+/// Generates pairing information, optionally embedding the host TLS certificate SHA-256 fingerprint.
+pub fn generate_pairing_info_with_fingerprint(
+    port: u16,
+    host_name: &str,
+    cert_fingerprint: Option<&str>,
+) -> PairingInfo {
     let local_ip = get_local_ip().unwrap_or_else(|| "127.0.0.1".to_string());
     let pin = generate_pin();
     let encoded_name = url_encode_component(host_name);
-    let uri = format!("scrdeck://connect?ip={local_ip}&port={port}&pin={pin}&name={encoded_name}");
+    let uri = match cert_fingerprint.filter(|fp| !fp.is_empty()) {
+        Some(fp) => {
+            let encoded_fp = url_encode_component(fp);
+            format!("scrdeck://connect?ip={local_ip}&port={port}&pin={pin}&name={encoded_name}&fp={encoded_fp}")
+        }
+        None => format!("scrdeck://connect?ip={local_ip}&port={port}&pin={pin}&name={encoded_name}"),
+    };
 
     let qr_svg = match QrCode::new(uri.as_bytes()) {
         Ok(code) => code
@@ -57,15 +72,18 @@ pub fn generate_pairing_info(port: u16, host_name: &str) -> PairingInfo {
     }
 }
 
-/// Generates a pseudo-random 6-digit verification PIN
-fn generate_pin() -> String {
-    use std::time::SystemTime;
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .subsec_nanos();
-    let pin_num = (nanos % 900000) + 100000;
-    pin_num.to_string()
+/// Generates a cryptographically random 6-digit verification PIN using OS CSPRNG
+pub fn generate_pin() -> String {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let rng = SystemRandom::new();
+    let mut buf = [0u8; 4];
+    if rng.fill(&mut buf).is_ok() {
+        let val = u32::from_le_bytes(buf);
+        let pin_num = (val % 900_000) + 100_000;
+        return pin_num.to_string();
+    }
+    // Fallback should never be reached on supported OSes
+    "000000".to_string()
 }
 
 /// Discovers best non-loopback local IPv4 address

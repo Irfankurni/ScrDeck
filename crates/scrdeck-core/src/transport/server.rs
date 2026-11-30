@@ -1,20 +1,33 @@
 use super::connection::DualChannelConnection;
-use super::tls::{configure_server, generate_self_signed_cert};
+use super::tls::{cert_fingerprint_sha256, configure_server, generate_self_signed_cert};
 use crate::error::Result;
 use std::net::SocketAddr;
 
 /// QUIC server endpoint for ScrDeck Host
 pub struct QuicServer {
     endpoint: quinn::Endpoint,
+    cert_fingerprint: String,
 }
 
 impl QuicServer {
     /// Binds the QUIC server endpoint to `addr` using newly generated self-signed TLS certificates
     pub fn bind(addr: SocketAddr) -> Result<Self> {
         let (certs, key) = generate_self_signed_cert()?;
+        let cert_fingerprint = certs
+            .first()
+            .map(cert_fingerprint_sha256)
+            .unwrap_or_default();
         let server_config = configure_server(certs, key)?;
         let endpoint = quinn::Endpoint::server(server_config, addr)?;
-        Ok(Self { endpoint })
+        Ok(Self {
+            endpoint,
+            cert_fingerprint,
+        })
+    }
+
+    /// Returns the SHA-256 hex fingerprint of the server's active TLS certificate
+    pub fn cert_fingerprint(&self) -> &str {
+        &self.cert_fingerprint
     }
 
     /// Returns the local socket address this server is listening on

@@ -1,4 +1,5 @@
-use super::session::handle_client_session;
+use super::session::{handle_client_session, AuthRateLimiter};
+use crate::pairing::generate_pin;
 use crate::settings::HostSettings;
 use crate::telemetry::{TelemetryMetrics, TelemetryTracker};
 use scrdeck_core::clipboard::ClipboardManager;
@@ -16,6 +17,8 @@ pub struct HostServer {
     clipboard_poll: Duration,
     tracker: Arc<TelemetryTracker>,
     settings: Arc<RwLock<HostSettings>>,
+    active_pin: Arc<RwLock<Option<String>>>,
+    cert_fingerprint: Arc<RwLock<Option<String>>>,
 }
 
 impl HostServer {
@@ -51,13 +54,39 @@ impl HostServer {
         tracker: Arc<TelemetryTracker>,
         settings: Arc<RwLock<HostSettings>>,
     ) -> Self {
+        Self::with_auth(
+            port,
+            device_name,
+            clipboard_poll,
+            tracker,
+            settings,
+            Arc::new(RwLock::new(Some(generate_pin()))),
+            Arc::new(RwLock::new(None)),
+        )
+    }
+
+    pub fn with_auth(
+        port: u16,
+        device_name: String,
+        clipboard_poll: Duration,
+        tracker: Arc<TelemetryTracker>,
+        settings: Arc<RwLock<HostSettings>>,
+        active_pin: Arc<RwLock<Option<String>>>,
+        cert_fingerprint: Arc<RwLock<Option<String>>>,
+    ) -> Self {
         Self {
             port,
             device_name,
             clipboard_poll,
             tracker,
             settings,
+            active_pin,
+            cert_fingerprint,
         }
+    }
+
+    pub fn active_pin_handle(&self) -> Arc<RwLock<Option<String>>> {
+        Arc::clone(&self.active_pin)
     }
 
     pub async fn run(self) -> Result<()> {
@@ -68,6 +97,20 @@ impl HostServer {
         let server = QuicServer::bind(bind_addr)?;
         let local_addr = server.local_addr()?;
         let usb_relay_port = local_addr.port().checked_add(1).unwrap_or(7879);
+        {
+            let mut fp = self.cert_fingerprint.write().await;
+            *fp = Some(server.cert_fingerprint().to_string());
+        }
+        {
+            let mut pin_guard = self.active_pin.write().await;
+            if pin_guard.is_none() {
+                *pin_guard = Some(generate_pin());
+            }
+            if let Some(pin) = pin_guard.as_deref() {
+                tracing::info!("Pairing PIN active (length={}): {pin}", pin.len());
+            }
+        }
+        let rate_limiter = Arc::new(Mutex::new(AuthRateLimiter::default()));
 
         tracing::info!("QUIC Transport Server listening on {local_addr}");
 
@@ -127,8 +170,10 @@ impl HostServer {
                             let poll_interval = self.clipboard_poll;
                             let tracker = Arc::clone(&self.tracker);
                             let settings = Arc::clone(&self.settings);
+                            let active_pin = Arc::clone(&self.active_pin);
+                            let rate_limiter = Arc::clone(&rate_limiter);
                             tokio::spawn(async move {
-                                handle_client_session(conn, clipboard, poll_interval, tracker, settings).await;
+                                handle_client_session(conn, clipboard, poll_interval, tracker, settings, active_pin, rate_limiter).await;
                             });
                         }
                         Err(e) => {

@@ -42,6 +42,12 @@ async fn test_host_server_headless_session() {
         device_name,
         Duration::from_millis(50),
     );
+    let pin = server
+        .active_pin_handle()
+        .read()
+        .await
+        .clone()
+        .expect("HostServer should initialize an active pairing PIN");
 
     let server_handle = tokio::spawn(async move {
         let _ = server.run().await;
@@ -53,12 +59,39 @@ async fn test_host_server_headless_session() {
         .expect("Client failed to bind");
     let server_addr = format!("127.0.0.1:{port}").parse().unwrap();
 
+    // 0. Unauthenticated handshake (missing/wrong PIN) must be rejected
+    let bad_conn = client
+        .connect(server_addr, "localhost")
+        .await
+        .expect("Failed to connect to HostServer");
+    let (mut bad_hs_send, mut bad_hs_recv) = bad_conn.open_bi().await.unwrap();
+    let bad_req = HandshakeRequest {
+        version: PROTOCOL_VERSION,
+        device_id: "unauth-client".to_string(),
+        device_name: "Unauth Client".to_string(),
+        role: DeviceRole::Client,
+        supported_codecs: vec![VideoCodec::H264],
+        screen_width: 1920,
+        screen_height: 1080,
+        scale_factor: 2.0,
+        display_mode: DisplayMode::Extend,
+        pairing_pin: None,
+    };
+    DualChannelConnection::send_handshake_request(&mut bad_hs_send, &bad_req)
+        .await
+        .unwrap();
+    let bad_res = DualChannelConnection::recv_handshake_response(&mut bad_hs_recv)
+        .await
+        .unwrap();
+    assert!(!bad_res.accepted);
+    bad_conn.close(0, "rejected_unauth");
+
     let client_conn = client
         .connect(server_addr, "localhost")
         .await
         .expect("Failed to connect to HostServer");
 
-    // 1. Handshake
+    // 1. Authenticated Handshake with valid pairing PIN
     let (mut hs_send, mut hs_recv) = client_conn
         .open_bi()
         .await
@@ -74,6 +107,7 @@ async fn test_host_server_headless_session() {
         screen_height: 1080,
         scale_factor: 2.0,
         display_mode: DisplayMode::Extend,
+        pairing_pin: Some(pin),
     };
 
     DualChannelConnection::send_handshake_request(&mut hs_send, &req)

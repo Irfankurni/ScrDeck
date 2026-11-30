@@ -7,9 +7,51 @@ use scrdeck_core::protocol::{
     PROTOCOL_VERSION,
 };
 use scrdeck_core::transport::DualChannelConnection;
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
+
+const MAX_PIN_FAILURES: u32 = 5;
+const PIN_LOCKOUT_DURATION: Duration = Duration::from_secs(30);
+
+/// Per-IP rate limiter for failed pairing PIN attempts.
+#[derive(Default)]
+pub struct AuthRateLimiter {
+    attempts: HashMap<IpAddr, (u32, Option<Instant>)>,
+}
+
+impl AuthRateLimiter {
+    fn is_locked_out(&mut self, ip: IpAddr) -> bool {
+        if let Some((count, locked_until)) = self.attempts.get(&ip).copied() {
+            if let Some(until) = locked_until {
+                if Instant::now() < until {
+                    return true;
+                }
+                self.attempts.insert(ip, (0, None));
+                return false;
+            }
+            let _ = count;
+        }
+        false
+    }
+
+    fn record_failure(&mut self, ip: IpAddr) {
+        let (count, _) = self.attempts.get(&ip).copied().unwrap_or((0, None));
+        let next = count.saturating_add(1);
+        let locked_until = if next >= MAX_PIN_FAILURES {
+            Some(Instant::now() + PIN_LOCKOUT_DURATION)
+        } else {
+            None
+        };
+        self.attempts.insert(ip, (next, locked_until));
+    }
+
+    fn record_success(&mut self, ip: IpAddr) {
+        self.attempts.remove(&ip);
+    }
+}
 
 /// Handles an active client connection session
 pub async fn handle_client_session(
@@ -18,6 +60,8 @@ pub async fn handle_client_session(
     poll_interval: Duration,
     tracker: Arc<TelemetryTracker>,
     settings: Arc<RwLock<HostSettings>>,
+    active_pin: Arc<RwLock<Option<String>>>,
+    rate_limiter: Arc<Mutex<AuthRateLimiter>>,
 ) {
     let remote_addr = conn.remote_address();
     tracing::info!("Starting session for client at {remote_addr}");
@@ -53,6 +97,55 @@ pub async fn handle_client_session(
         return;
     }
 
+    // Verify pairing PIN and enforce per-IP rate limiting
+    let peer_ip = remote_addr.ip();
+    {
+        let mut limiter = rate_limiter.lock().await;
+        if limiter.is_locked_out(peer_ip) {
+            tracing::warn!("Rejected locked-out peer {remote_addr}");
+            let err_res = HandshakeResponse {
+                accepted: false,
+                session_id: String::new(),
+                negotiated_codec: None,
+                error_message: Some("Too many failed pairing attempts; try again later".to_string()),
+            };
+            let _ = DualChannelConnection::send_handshake_response(&mut hs_send, &err_res).await;
+            return;
+        }
+    }
+
+    let expected_pin = active_pin.read().await.clone();
+    let pin_valid = match (&expected_pin, &req.pairing_pin) {
+        (Some(expected), Some(provided)) => {
+            scrdeck_core::transport::tls::constant_time_eq(expected.as_bytes(), provided.as_bytes())
+        }
+        (None, _) => false,
+        (Some(_), None) => false,
+    };
+
+    if !pin_valid {
+        {
+            let mut limiter = rate_limiter.lock().await;
+            limiter.record_failure(peer_ip);
+        }
+        tracing::warn!("Rejected unauthenticated handshake from {remote_addr} (invalid or missing PIN)");
+        let err_res = HandshakeResponse {
+            accepted: false,
+            session_id: String::new(),
+            negotiated_codec: None,
+            error_message: Some("Authentication failed: invalid or missing pairing PIN".to_string()),
+        };
+        let _ = DualChannelConnection::send_handshake_response(&mut hs_send, &err_res).await;
+        let _ = hs_send.finish();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        return;
+    }
+
+    {
+        let mut limiter = rate_limiter.lock().await;
+        limiter.record_success(peer_ip);
+    }
+
     tracing::info!(
         "Handshake accepted from {} ({:?}) - Display: {}x{} @ scale {}, mode: {:?}",
         req.device_name,
@@ -63,10 +156,14 @@ pub async fn handle_client_session(
         req.display_mode
     );
 
-    // Sync initial display mode requested by the client into HostSettings
+    // Sync initial display mode requested by the client unless host locked Input-Only mode
     let initial_settings = {
         let mut guard = settings.write().await;
-        guard.set_display_mode(req.display_mode);
+        if !guard.input_only {
+            guard.set_display_mode(req.display_mode);
+        } else {
+            tracing::info!("Host Input-Only lock active; ignoring client initial mode {:?}", req.display_mode);
+        }
         guard.clone()
     };
 
@@ -144,6 +241,7 @@ pub async fn handle_client_session(
         let clip_recv = Arc::clone(&clip_recv);
         let clip_send = Arc::clone(&clip_send);
         let clipboard = Arc::clone(&clipboard);
+        let settings = Arc::clone(&settings);
         let device_name = req.device_name.clone();
 
         tokio::spawn(async move {
@@ -152,6 +250,9 @@ pub async fn handle_client_session(
                 match DualChannelConnection::recv_clipboard(&mut *recv_guard).await {
                     Ok(packet) => {
                         drop(recv_guard);
+                        if !settings.read().await.clipboard_sync_enabled {
+                            continue;
+                        }
                         let mut cb = clipboard.lock().await;
                         match cb.handle_remote_packet(&packet) {
                             Ok(Some(ack)) => {
@@ -177,12 +278,16 @@ pub async fn handle_client_session(
     let clip_watch_handle = {
         let clip_send = Arc::clone(&clip_send);
         let clipboard = Arc::clone(&clipboard);
+        let settings = Arc::clone(&settings);
         let device_name = req.device_name.clone();
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(poll_interval);
             loop {
                 interval.tick().await;
+                if !settings.read().await.clipboard_sync_enabled {
+                    continue;
+                }
                 let maybe_packet = {
                     let mut cb = clipboard.lock().await;
                     cb.check_local_change().unwrap_or(None)
@@ -220,13 +325,19 @@ pub async fn handle_client_session(
                             loop {
                                 match DualChannelConnection::recv_input(&mut recv).await {
                                     Ok(InputPacket::SetDisplayMode(mode)) => {
-                                        tracing::info!("Client requested display mode: {mode:?}");
-                                        {
+                                        let effective_mode = {
                                             let mut guard = settings.write().await;
-                                            guard.set_display_mode(mode);
-                                        }
+                                            if guard.input_only && mode != DisplayMode::InputOnly {
+                                                tracing::warn!("Blocked remote SetDisplayMode({mode:?}) while host Input-Only lock is active");
+                                                guard.display_mode
+                                            } else {
+                                                tracing::info!("Client requested display mode: {mode:?}");
+                                                guard.set_display_mode(mode);
+                                                mode
+                                            }
+                                        };
                                         tracker
-                                            .set_streaming(mode != DisplayMode::InputOnly)
+                                            .set_streaming(effective_mode != DisplayMode::InputOnly)
                                             .await;
                                     }
                                     Ok(packet) => {

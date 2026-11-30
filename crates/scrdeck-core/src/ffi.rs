@@ -284,6 +284,7 @@ impl ScrDeckClientSession {
                 screen_height,
                 scale_factor,
                 display_mode: display_mode.into(),
+                pairing_pin: None,
             };
             DualChannelConnection::send_handshake_request(&mut hs_send, &req).await?;
             let res = DualChannelConnection::recv_handshake_response(&mut hs_recv).await?;
