@@ -179,6 +179,7 @@ fn test_handshake_serialization() {
         screen_height: 2048,
         scale_factor: 2.0,
         display_mode: DisplayMode::Extend,
+        pairing_pin: Some("123456".to_string()),
     };
 
     let encoded_req = serialize_packet(&req).expect("HandshakeRequest serialization failed");

@@ -43,6 +43,7 @@ nusb = "0.2"
 
 # Async & Runtime
 tokio = { version = "1.43", features = ["full"] }
+ring = "0.17"
 
 # Logging
 tracing = "0.1"

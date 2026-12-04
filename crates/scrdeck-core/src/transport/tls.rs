@@ -2,6 +2,29 @@ use crate::error::{Error, Result};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::sync::Arc;
 
+/// Constant-time byte-slice equality check without secret-dependent early exit.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Computes lowercase hex SHA-256 fingerprint of a DER-encoded X.509 certificate.
+pub fn cert_fingerprint_sha256(cert: &CertificateDer<'_>) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, cert.as_ref());
+    let mut hex = String::with_capacity(digest.as_ref().len() * 2);
+    for b in digest.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
+
 /// Generates a self-signed certificate and private key for ScrDeck QUIC connections
 pub fn generate_self_signed_cert() -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
     let subject_alt_names = vec!["localhost".to_string(), "scrdeck.local".to_string()];
@@ -43,62 +66,92 @@ pub fn configure_server(
     Ok(server_config)
 }
 
-/// Dummy certificate verifier that accepts self-signed certificates for local ScrDeck connections
+/// Certificate verifier for self-signed ScrDeck QUIC peers.
+///
+/// Always verifies TLS 1.2/1.3 handshake signatures using `ring`. When an expected
+/// SHA-256 certificate fingerprint is provided (e.g. from QR pairing), it enforces
+/// constant-time pinning against the server's leaf certificate.
 #[derive(Debug)]
-struct SkipServerVerification;
+struct PinnedServerVerification {
+    expected_fingerprint: Option<String>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
 
-impl SkipServerVerification {
-    fn new() -> Arc<Self> {
-        Arc::new(Self)
+impl PinnedServerVerification {
+    fn new(expected_fingerprint: Option<String>) -> Arc<Self> {
+        Arc::new(Self {
+            expected_fingerprint: expected_fingerprint.map(|fp| fp.trim().to_ascii_lowercase()),
+            provider: Arc::new(rustls::crypto::ring::default_provider()),
+        })
     }
 }
 
-impl rustls::client::danger::ServerCertVerifier for SkipServerVerification {
+impl rustls::client::danger::ServerCertVerifier for PinnedServerVerification {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
+        end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
         _server_name: &rustls::pki_types::ServerName<'_>,
         _ocsp_response: &[u8],
         _now: rustls::pki_types::UnixTime,
     ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        if let Some(expected) = &self.expected_fingerprint {
+            let actual = cert_fingerprint_sha256(end_entity);
+            if !constant_time_eq(actual.as_bytes(), expected.as_bytes()) {
+                return Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::BadSignature,
+                ));
+            }
+        }
         Ok(rustls::client::danger::ServerCertVerified::assertion())
     }
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
     ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
     ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        self.provider
             .signature_verification_algorithms
             .supported_schemes()
     }
 }
 
-/// Builds a quinn `ClientConfig` that trusts self-signed certs for local peer-to-peer ScrDeck connections
-pub fn configure_client() -> Result<quinn::ClientConfig> {
+/// Builds a quinn `ClientConfig` with TLS signature verification and optional SHA-256 cert pinning
+pub fn configure_client_with_fingerprint(
+    expected_fingerprint: Option<String>,
+) -> Result<quinn::ClientConfig> {
     let mut client_crypto = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .map_err(|e| Error::Tls(format!("Failed to set TLS protocol versions: {e}")))?
     .dangerous()
-    .with_custom_certificate_verifier(SkipServerVerification::new())
+    .with_custom_certificate_verifier(PinnedServerVerification::new(expected_fingerprint))
     .with_no_client_auth();
 
     client_crypto.alpn_protocols = vec![b"scrdeck-quic-v1".to_vec()];
@@ -114,4 +167,9 @@ pub fn configure_client() -> Result<quinn::ClientConfig> {
     client_config.transport_config(Arc::new(transport));
 
     Ok(client_config)
+}
+
+/// Builds a quinn `ClientConfig` without certificate fingerprint pinning (signature verification still enforced).
+pub fn configure_client() -> Result<quinn::ClientConfig> {
+    configure_client_with_fingerprint(None)
 }

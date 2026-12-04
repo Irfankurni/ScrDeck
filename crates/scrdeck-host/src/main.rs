@@ -45,6 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Arc::new(RwLock::new(HostSettings::default()));
     let telemetry = Arc::new(RwLock::new(scrdeck_host::TelemetryMetrics::default()));
     let tracker = Arc::new(scrdeck_host::TelemetryTracker::new(Arc::clone(&telemetry)));
+    #[allow(unused_variables)]
+    let active_pin: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
+    #[allow(unused_variables)]
+    let cert_fingerprint: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
 
     #[cfg(feature = "gui")]
     if !args.headless {
@@ -53,6 +57,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             port: args.port,
             host_name: host_name.clone(),
             telemetry: Arc::clone(&telemetry),
+            active_pin: Arc::clone(&active_pin),
+            cert_fingerprint: Arc::clone(&cert_fingerprint),
         };
 
         // Spawn background QUIC and mDNS host server in async tokio runtime
@@ -61,11 +67,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let clip_poll = Duration::from_millis(args.clipboard_poll_ms);
         let s_tracker = Arc::clone(&tracker);
         let s_settings = Arc::clone(&settings);
+        let s_pin = Arc::clone(&active_pin);
+        let s_fp = Arc::clone(&cert_fingerprint);
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
             rt.block_on(async move {
-                let server =
-                    HostServer::with_settings_and_tracker(port, s_name, clip_poll, s_tracker, s_settings);
+                let server = HostServer::with_auth(
+                    port,
+                    s_name,
+                    clip_poll,
+                    s_tracker,
+                    s_settings,
+                    s_pin,
+                    s_fp,
+                );
                 if let Err(e) = server.run().await {
                     tracing::error!("Host server error: {e}");
                 }

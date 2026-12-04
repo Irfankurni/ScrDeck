@@ -255,8 +255,18 @@ async function loadPairingInfo() {
       renderPinCells(dom.overviewPinDisplay, pinStr);
 
       if (info.qr_svg) {
-        if (dom.qrContainer) dom.qrContainer.innerHTML = info.qr_svg;
-        if (dom.overviewQrContainer) dom.overviewQrContainer.innerHTML = info.qr_svg;
+        const renderSafeQr = (container, svgText) => {
+          if (!container) return;
+          const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+          const svgEl = doc.documentElement;
+          if (svgEl && svgEl.tagName.toLowerCase() === 'svg') {
+            container.replaceChildren(document.importNode(svgEl, true));
+          } else {
+            container.textContent = '';
+          }
+        };
+        renderSafeQr(dom.qrContainer, info.qr_svg);
+        renderSafeQr(dom.overviewQrContainer, info.qr_svg);
       }
     }
   } catch (err) {
@@ -391,41 +401,49 @@ function updateClipboardUI() {
 
 async function scanPeers() {
   if (!dom.peerList) return;
-  dom.peerList.innerHTML = `
-    <div class="peer-item">
-      <span class="peer-dot" style="background:var(--color-amber);"></span>
-      <span class="peer-name">Scanning mDNS on LAN...</span>
-    </div>
-  `;
+  const makePeerRow = (dotColor, text, badgeText) => {
+    const item = document.createElement('div');
+    item.className = 'peer-item';
+    if (dotColor !== undefined) {
+      const dot = document.createElement('span');
+      dot.className = 'peer-dot';
+      if (dotColor) dot.style.background = dotColor;
+      item.appendChild(dot);
+    }
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'peer-name';
+    nameSpan.textContent = text;
+    item.appendChild(nameSpan);
+    if (badgeText !== undefined) {
+      const badge = document.createElement('span');
+      badge.className = 'peer-badge';
+      badge.textContent = badgeText;
+      item.appendChild(badge);
+    }
+    return item;
+  };
+
+  dom.peerList.replaceChildren(makePeerRow('var(--color-amber)', 'Scanning mDNS on LAN...'));
   try {
     const devices = await invoke('scan_discovered_devices_cmd');
     if (!devices || devices.length === 0) {
-      dom.peerList.innerHTML = `
-        <div class="peer-item">
-          <span class="peer-name muted-text">No other ScrDeck peers detected on LAN.</span>
-        </div>
-      `;
+      const emptyRow = makePeerRow(undefined, 'No other ScrDeck peers detected on LAN.');
+      emptyRow.querySelector('.peer-name').classList.add('muted-text');
+      dom.peerList.replaceChildren(emptyRow);
       return;
     }
 
-    dom.peerList.innerHTML = '';
+    dom.peerList.replaceChildren();
     devices.forEach((dev) => {
-      const item = document.createElement('div');
-      item.className = 'peer-item';
       const ip = dev.addresses && dev.addresses.length > 0 ? dev.addresses[0] : '192.168.1.x';
-      item.innerHTML = `
-        <span class="peer-dot"></span>
-        <span class="peer-name">${dev.device_name} (${ip}:${dev.port})</span>
-        <span class="peer-badge">${dev.os_type || 'READY'}</span>
-      `;
-      dom.peerList.appendChild(item);
+      dom.peerList.appendChild(
+        makePeerRow('', `${dev.device_name} (${ip}:${dev.port})`, dev.os_type || 'READY')
+      );
     });
   } catch (err) {
-    dom.peerList.innerHTML = `
-      <div class="peer-item">
-        <span class="peer-name" style="color:var(--color-rose);">Scan error: ${err}</span>
-      </div>
-    `;
+    const errRow = makePeerRow(undefined, `Scan error: ${err}`);
+    errRow.querySelector('.peer-name').style.color = 'var(--color-rose)';
+    dom.peerList.replaceChildren(errRow);
   }
 }
 
@@ -515,9 +533,14 @@ function setupEventListeners() {
   }
 
   if (dom.btnPrivacyMute) {
-    dom.btnPrivacyMute.addEventListener('click', (e) => {
+    dom.btnPrivacyMute.addEventListener('click', async (e) => {
       e.preventDefault();
       isPrivacyMuted = !isPrivacyMuted;
+      const enabled = !isPrivacyMuted;
+      currentSettings.clipboard_sync_enabled = enabled;
+      if (dom.toggleClipboard) dom.toggleClipboard.checked = enabled;
+      await invoke('toggle_clipboard_cmd', { enabled });
+      await saveSettings();
       updateClipboardUI();
     });
   }

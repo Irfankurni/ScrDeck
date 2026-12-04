@@ -47,6 +47,7 @@ class NativeBridge {
     required int port,
     required String pin,
     required DisplayMode mode,
+    String? fingerprint,
   }) async {
     try {
       final bool success = await _bridgeChannel.invokeMethod('connectHost', {
@@ -54,6 +55,7 @@ class NativeBridge {
         'port': port,
         'pin': pin,
         'mode': mode.name,
+        if (fingerprint != null && fingerprint.isNotEmpty) 'fp': fingerprint,
       }) ?? false;
       return success;
     } on MissingPluginException {

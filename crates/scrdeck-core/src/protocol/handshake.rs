@@ -37,6 +37,8 @@ pub struct HandshakeRequest {
     pub screen_height: u32,
     pub scale_factor: f32,
     pub display_mode: DisplayMode,
+    /// Pairing PIN presented by the client for host authentication
+    pub pairing_pin: Option<String>,
 }
 
 /// Handshake response sent in reply to HandshakeRequest

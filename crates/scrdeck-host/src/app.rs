@@ -1,5 +1,5 @@
 #[cfg(feature = "gui")]
-use crate::pairing::{generate_pairing_info, PairingInfo};
+use crate::pairing::{generate_pairing_info_with_fingerprint, PairingInfo};
 use crate::settings::HostSettings;
 use crate::telemetry::TelemetryMetrics;
 #[cfg(feature = "gui")]
@@ -17,6 +17,8 @@ pub struct AppState {
     pub port: u16,
     pub host_name: String,
     pub telemetry: Arc<RwLock<TelemetryMetrics>>,
+    pub active_pin: Arc<RwLock<Option<String>>>,
+    pub cert_fingerprint: Arc<RwLock<Option<String>>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -49,7 +51,13 @@ impl From<DiscoveredHost> for DiscoveredDeviceDto {
 pub async fn get_pairing_info_cmd(
     state: tauri::State<'_, AppState>,
 ) -> std::result::Result<PairingInfo, String> {
-    Ok(generate_pairing_info(state.port, &state.host_name))
+    let fp = state.cert_fingerprint.read().await.clone();
+    let info = generate_pairing_info_with_fingerprint(state.port, &state.host_name, fp.as_deref());
+    {
+        let mut pin_guard = state.active_pin.write().await;
+        *pin_guard = Some(info.pin.clone());
+    }
+    Ok(info)
 }
 
 #[cfg(feature = "gui")]

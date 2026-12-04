@@ -124,7 +124,11 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     });
   }
 
-  Future<void> _connectToHost(HostDevice host, {String pin = '849201'}) async {
+  Future<void> _connectToHost(
+    HostDevice host, {
+    String pin = '849201',
+    String? fingerprint,
+  }) async {
     HapticFeedback.heavyImpact();
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -144,6 +148,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
       port: host.port,
       pin: pin,
       mode: selectedMode,
+      fingerprint: fingerprint,
     );
 
     if (!mounted) return;
@@ -195,15 +200,21 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
       ),
     );
     if (!mounted || result == null) return;
-    await _connectToHost(result.host, pin: result.pin);
+    await _connectToHost(
+      result.host,
+      pin: result.pin,
+      fingerprint: result.fingerprint,
+    );
   }
 
-  void _showManualConnectDialog() {
-    final defaultIp = discoveredHosts.isNotEmpty
-        ? "${discoveredHosts.first.ip}:${discoveredHosts.first.port}"
-        : (isUsbConnected ? "127.0.0.1:7879" : "192.168.1.100:7878");
+  void _showManualConnectDialog({HostDevice? prefillHost}) {
+    final defaultIp = prefillHost != null
+        ? "${prefillHost.ip}:${prefillHost.port}"
+        : (discoveredHosts.isNotEmpty
+            ? "${discoveredHosts.first.ip}:${discoveredHosts.first.port}"
+            : (isUsbConnected ? "127.0.0.1:7879" : "192.168.1.100:7878"));
     final ipController = TextEditingController(text: defaultIp);
-    final pinController = TextEditingController(text: '849201');
+    final pinController = TextEditingController();
 
     showDialog(
       context: context,
@@ -268,21 +279,20 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
               foregroundColor: Colors.black,
             ),
             onPressed: () {
+              final pin = pinController.text.trim();
+              if (pin.isEmpty) return;
               Navigator.pop(ctx);
-              _connectToHost(
-                HostDevice(
-                  id: 'manual-1',
-                  name: 'Manual Host (${ipController.text})',
-                  ip: ipController.text.split(':').first,
-                  port: int.tryParse(ipController.text.split(':').last) ?? 7878,
-                  osType: 'ScrDeck Remote Host',
-                  connectionType: HostConnectionType.manual,
-                  latencyMs: 10.0,
-                ),
-                pin: pinController.text.trim().isNotEmpty
-                    ? pinController.text.trim()
-                    : '849201',
-              );
+              final targetHost = prefillHost ??
+                  HostDevice(
+                    id: 'manual-1',
+                    name: 'Manual Host (${ipController.text})',
+                    ip: ipController.text.split(':').first,
+                    port: int.tryParse(ipController.text.split(':').last) ?? 7878,
+                    osType: 'ScrDeck Remote Host',
+                    connectionType: HostConnectionType.manual,
+                    latencyMs: 10.0,
+                  );
+              _connectToHost(targetHost, pin: pin);
             },
             child: Text('CONNECT', style: ScrDeckTheme.monoStyle(color: Colors.black, fontWeight: FontWeight.w700)),
           ),
@@ -640,7 +650,7 @@ class _DiscoveryPairingScreenState extends State<DiscoveryPairingScreen> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => _connectToHost(host),
+        onTap: () => _showManualConnectDialog(prefillHost: host),
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.all(12),
