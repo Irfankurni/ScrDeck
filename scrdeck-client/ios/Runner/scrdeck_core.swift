@@ -818,7 +818,7 @@ open class ScrDeckClientSession:
     /**
      * Connects to a ScrDeck host endpoint over QUIC and performs protocol handshake
      */
-public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float, displayMode: FfiDisplayMode)throws  -> ScrDeckClientSession {
+public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float, displayMode: FfiDisplayMode, pairingPin: String?, expectedFingerprint: String?)throws  -> ScrDeckClientSession {
     return try  FfiConverterTypeScrDeckClientSession.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
     uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(
         FfiConverterString.lower(hostIp),
@@ -827,7 +827,9 @@ public static func connect(hostIp: String, hostPort: UInt16, deviceName: String,
         FfiConverterUInt32.lower(screenWidth),
         FfiConverterUInt32.lower(screenHeight),
         FfiConverterFloat.lower(scaleFactor),
-        FfiConverterTypeFfiDisplayMode.lower(displayMode),$0
+        FfiConverterTypeFfiDisplayMode.lower(displayMode),
+        FfiConverterOptionString.lower(pairingPin),
+        FfiConverterOptionString.lower(expectedFingerprint),$0
     )
 })
 }
@@ -1749,7 +1751,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 60507) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 52117) {
+    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 57959) {
         return InitializationResult.apiChecksumMismatch
     }
 

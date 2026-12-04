@@ -100,6 +100,8 @@ import UIKit
             }
 
             let deviceName = (args["deviceName"] as? String) ?? UIDevice.current.name
+            let pin = args["pin"] as? String
+            let fingerprint = args["fp"] as? String
             let width = UInt32(args["width"] as? Int ?? Int(UIScreen.main.nativeBounds.width))
             let height = UInt32(args["height"] as? Int ?? Int(UIScreen.main.nativeBounds.height))
             let scale = Float(args["scale"] as? Double ?? Double(UIScreen.main.scale))
@@ -115,7 +117,9 @@ import UIKit
                         screenWidth: width,
                         screenHeight: height,
                         scaleFactor: scale,
-                        displayMode: displayMode
+                        displayMode: displayMode,
+                        pairingPin: pin,
+                        expectedFingerprint: fingerprint
                     )
                     self?.activeSession = session
                     self?.startSessionLoops(session: session, enableVideo: displayMode != .inputOnly)

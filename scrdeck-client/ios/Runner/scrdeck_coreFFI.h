@@ -289,7 +289,7 @@ void uniffi_scrdeck_core_fn_free_scrdeckclientsession(void*_Nonnull ptr, RustCal
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_SCRDECKCLIENTSESSION_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_SCRDECKCLIENTSESSION_CONNECT
-void*_Nonnull uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(RustBuffer host_ip, uint16_t host_port, RustBuffer device_name, uint32_t screen_width, uint32_t screen_height, float scale_factor, RustBuffer display_mode, RustCallStatus *_Nonnull out_status
+void*_Nonnull uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(RustBuffer host_ip, uint16_t host_port, RustBuffer device_name, uint32_t screen_width, uint32_t screen_height, float scale_factor, RustBuffer display_mode, RustBuffer pairing_pin, RustBuffer expected_fingerprint, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_DISCONNECT

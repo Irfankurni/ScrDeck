@@ -243,6 +243,8 @@ impl ScrDeckClientSession {
         screen_height: u32,
         scale_factor: f32,
         display_mode: FfiDisplayMode,
+        pairing_pin: Option<String>,
+        expected_fingerprint: Option<String>,
     ) -> Result<Arc<Self>, ScrDeckError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -269,11 +271,17 @@ impl ScrDeckClientSession {
         let (connection, input_send, clip_send, incoming_clip) = rt.block_on(async {
             // Bind local client endpoint
             let local_bind: SocketAddr = "0.0.0.0:0".parse().unwrap();
-            let client = QuicClient::bind(local_bind)?;
+            let normalized_fp = expected_fingerprint
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let client = QuicClient::bind_with_fingerprint(local_bind, normalized_fp)?;
             let conn = client.connect(server_addr, "localhost").await?;
 
             // 1. Send Handshake
             let (mut hs_send, mut hs_recv) = conn.open_bi().await?;
+            let normalized_pin = pairing_pin
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let req = HandshakeRequest {
                 version: PROTOCOL_VERSION,
                 device_id: format!("client-{}", std::process::id()),
@@ -284,7 +292,7 @@ impl ScrDeckClientSession {
                 screen_height,
                 scale_factor,
                 display_mode: display_mode.into(),
-                pairing_pin: None,
+                pairing_pin: normalized_pin,
             };
             DualChannelConnection::send_handshake_request(&mut hs_send, &req).await?;
             let res = DualChannelConnection::recv_handshake_response(&mut hs_recv).await?;

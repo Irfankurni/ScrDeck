@@ -8,10 +8,12 @@ import '../theme/scrdeck_theme.dart';
 class QrPairingResult {
   final HostDevice host;
   final String pin;
+  final String? fingerprint;
 
   const QrPairingResult({
     required this.host,
     required this.pin,
+    this.fingerprint,
   });
 }
 
@@ -73,6 +75,7 @@ class _QrScannerModalState extends State<QrScannerModal> {
             int.tryParse(uri.queryParameters['port'] ?? '8443') ?? 8443;
         final pin = uri.queryParameters['pin'] ?? '000000';
         final name = uri.queryParameters['name'] ?? 'Host ($ip)';
+        final fingerprint = uri.queryParameters['fp'];
 
         return QrPairingResult(
           host: HostDevice(
@@ -85,6 +88,7 @@ class _QrScannerModalState extends State<QrScannerModal> {
             isPaired: true,
           ),
           pin: pin,
+          fingerprint: fingerprint,
         );
       }
 

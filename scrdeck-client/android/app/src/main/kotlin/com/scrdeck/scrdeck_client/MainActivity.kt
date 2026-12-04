@@ -170,6 +170,8 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             "connectHost" -> {
                 val ip = call.argument<String>("ip") ?: "127.0.0.1"
                 val port = call.argument<Int>("port") ?: 8443
+                val pin = call.argument<String>("pin")
+                val fingerprint = call.argument<String>("fp")
                 val width = (call.argument<Int>("width") ?: 1920).toUInt()
                 val height = (call.argument<Int>("height") ?: 1080).toUInt()
                 val scale = (call.argument<Double>("scale")?.toFloat() ?: resources.displayMetrics.density)
@@ -199,7 +201,9 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                             screenWidth = width,
                             screenHeight = height,
                             scaleFactor = scale,
-                            displayMode = displayMode
+                            displayMode = displayMode,
+                            pairingPin = pin,
+                            expectedFingerprint = fingerprint
                         )
                         activeSession = session
 

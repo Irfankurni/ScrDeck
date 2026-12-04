@@ -783,7 +783,7 @@ internal interface UniffiLib : Library {
     ): Pointer
     fun uniffi_scrdeck_core_fn_free_scrdeckclientsession(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    fun uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(`hostIp`: RustBuffer.ByValue,`hostPort`: Short,`deviceName`: RustBuffer.ByValue,`screenWidth`: Int,`screenHeight`: Int,`scaleFactor`: Float,`displayMode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(`hostIp`: RustBuffer.ByValue,`hostPort`: Short,`deviceName`: RustBuffer.ByValue,`screenWidth`: Int,`screenHeight`: Int,`scaleFactor`: Float,`displayMode`: RustBuffer.ByValue,`pairingPin`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1022,7 +1022,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 60507.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 52117.toShort()) {
+    if (lib.uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 57959.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2032,11 +2032,11 @@ open class ScrDeckClientSession: Disposable, AutoCloseable, ScrDeckClientSession
     /**
      * Connects to a ScrDeck host endpoint over QUIC and performs protocol handshake
      */
-    @Throws(ScrDeckException::class) fun `connect`(`hostIp`: kotlin.String, `hostPort`: kotlin.UShort, `deviceName`: kotlin.String, `screenWidth`: kotlin.UInt, `screenHeight`: kotlin.UInt, `scaleFactor`: kotlin.Float, `displayMode`: FfiDisplayMode): ScrDeckClientSession {
+    @Throws(ScrDeckException::class) fun `connect`(`hostIp`: kotlin.String, `hostPort`: kotlin.UShort, `deviceName`: kotlin.String, `screenWidth`: kotlin.UInt, `screenHeight`: kotlin.UInt, `scaleFactor`: kotlin.Float, `displayMode`: FfiDisplayMode, `pairingPin`: kotlin.String?, `expectedFingerprint`: kotlin.String?): ScrDeckClientSession {
             return FfiConverterTypeScrDeckClientSession.lift(
     uniffiRustCallWithError(ScrDeckException) { _status ->
     UniffiLib.INSTANCE.uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(
-        FfiConverterString.lower(`hostIp`),FfiConverterUShort.lower(`hostPort`),FfiConverterString.lower(`deviceName`),FfiConverterUInt.lower(`screenWidth`),FfiConverterUInt.lower(`screenHeight`),FfiConverterFloat.lower(`scaleFactor`),FfiConverterTypeFfiDisplayMode.lower(`displayMode`),_status)
+        FfiConverterString.lower(`hostIp`),FfiConverterUShort.lower(`hostPort`),FfiConverterString.lower(`deviceName`),FfiConverterUInt.lower(`screenWidth`),FfiConverterUInt.lower(`screenHeight`),FfiConverterFloat.lower(`scaleFactor`),FfiConverterTypeFfiDisplayMode.lower(`displayMode`),FfiConverterOptionalString.lower(`pairingPin`),FfiConverterOptionalString.lower(`expectedFingerprint`),_status)
 }
     )
     }
