@@ -13,6 +13,7 @@ class NativeBridge {
   static const EventChannel _telemetryEventChannel = EventChannel('com.scrdeck/telemetry');
   static const EventChannel _clipboardEventChannel = EventChannel('com.scrdeck/clipboard');
   static const EventChannel _discoveryEventChannel = EventChannel('com.scrdeck/discovery');
+  static const EventChannel _sessionEventChannel = EventChannel('com.scrdeck/session');
 
   int? _activeTextureId;
   int? get activeTextureId => _activeTextureId;
@@ -21,6 +22,7 @@ class NativeBridge {
   Stream<ClientTelemetry>? _telemetryStream;
   Stream<String>? _clipboardStream;
   Stream<List<HostDevice>>? _discoveryStream;
+  Stream<String>? _sessionEventStream;
 
   /// Initializes the native hardware video decoder (MediaCodec on Android, VideoToolbox on iOS)
   /// and binds it to a Flutter Texture surface.
@@ -220,5 +222,14 @@ class NativeBridge {
         })
         .handleError((_) => <HostDevice>[]);
     return _discoveryStream!;
+  }
+
+  /// Session lifecycle events (e.g. 'closed' when desktop host exits)
+  Stream<String> get sessionEventStream {
+    _sessionEventStream ??= _sessionEventChannel
+        .receiveBroadcastStream()
+        .map<String>((dynamic event) => event?.toString() ?? '')
+        .handleError((_) => '');
+    return _sessionEventStream!;
   }
 }

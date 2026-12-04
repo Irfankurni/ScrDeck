@@ -225,7 +225,7 @@ pub struct ScrDeckClientSession {
     input_send: Arc<Mutex<quinn::SendStream>>,
     clip_send: Arc<Mutex<quinn::SendStream>>,
     incoming_clip: Arc<Mutex<VecDeque<String>>>,
-    is_closed: AtomicBool,
+    is_closed: Arc<AtomicBool>,
     privacy_muted: AtomicBool,
     last_clip_hash: std::sync::atomic::AtomicU64,
     video_assembler: std::sync::Mutex<VideoFrameAssembler>,
@@ -268,6 +268,7 @@ impl ScrDeckClientSession {
                 })?
         };
 
+        let is_closed = Arc::new(AtomicBool::new(false));
         let (connection, input_send, clip_send, incoming_clip) = rt.block_on(async {
             // Bind local client endpoint
             let local_bind: SocketAddr = "0.0.0.0:0".parse().unwrap();
@@ -325,6 +326,14 @@ impl ScrDeckClientSession {
             // 3. Open Dedicated Input injection stream
             let (input_s, _) = conn.open_bi().await?;
 
+            // Watch underlying QUIC connection for remote close or idle timeout
+            let conn_watch = conn.clone();
+            let closed_watch = Arc::clone(&is_closed);
+            tokio::spawn(async move {
+                conn_watch.inner().closed().await;
+                closed_watch.store(true, Ordering::Relaxed);
+            });
+
             Ok((
                 conn,
                 Arc::new(Mutex::new(input_s)),
@@ -339,7 +348,7 @@ impl ScrDeckClientSession {
             input_send,
             clip_send,
             incoming_clip,
-            is_closed: AtomicBool::new(false),
+            is_closed,
             privacy_muted: AtomicBool::new(false),
             last_clip_hash: std::sync::atomic::AtomicU64::new(0),
             video_assembler: std::sync::Mutex::new(VideoFrameAssembler::new()),
@@ -535,7 +544,10 @@ impl ScrDeckClientSession {
                         }
                     }
                 }
-                Ok(Err(e)) => Err(ScrDeckError::from(e)),
+                Ok(Err(e)) => {
+                    self.is_closed.store(true, Ordering::Relaxed);
+                    Err(ScrDeckError::from(e))
+                }
                 Err(_) => Ok(None), // Timeout, no chunk ready
             }
         })
@@ -553,6 +565,11 @@ impl ScrDeckClientSession {
 
     pub fn is_privacy_muted(&self) -> bool {
         self.privacy_muted.load(Ordering::Relaxed)
+    }
+
+    /// Returns true while the underlying QUIC session is still open
+    pub fn is_connected(&self) -> bool {
+        !self.is_closed.load(Ordering::Relaxed)
     }
 
     /// Disconnects the session cleanly

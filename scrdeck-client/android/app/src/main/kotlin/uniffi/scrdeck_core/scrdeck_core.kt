@@ -750,6 +750,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -789,6 +791,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Float
+    fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_privacy_muted(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_incoming_clipboard(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -933,6 +937,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_get_rtt_latency_ms(
     ): Short
+    fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_connected(
+    ): Short
     fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_privacy_muted(
     ): Short
     fun uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_incoming_clipboard(
@@ -987,6 +993,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_get_rtt_latency_ms() != 48387.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_connected() != 43387.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_privacy_muted() != 43490.toShort()) {
@@ -1714,6 +1723,11 @@ public interface ScrDeckClientSessionInterface {
      */
     fun `getRttLatencyMs`(): kotlin.Float
     
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */
+    fun `isConnected`(): kotlin.Boolean
+    
     fun `isPrivacyMuted`(): kotlin.Boolean
     
     /**
@@ -1870,6 +1884,21 @@ open class ScrDeckClientSession: Disposable, AutoCloseable, ScrDeckClientSession
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */override fun `isConnected`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(
         it, _status)
 }
     }

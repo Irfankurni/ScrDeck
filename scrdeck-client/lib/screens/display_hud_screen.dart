@@ -35,6 +35,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
   Timer? telemetryTimer;
   StreamSubscription? _telemetrySub;
   StreamSubscription? _clipboardSub;
+  StreamSubscription? _sessionSub;
   bool isKeyboardVisible = false;
   bool isHudVisible = true;
   bool isStreamOverlayVisible = true;
@@ -84,6 +85,21 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
       });
     });
 
+    // Auto-close session UI when desktop host disconnects or exits
+    _sessionSub = NativeBridge.instance.sessionEventStream.listen((event) {
+      if (!mounted || event != 'closed') return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: ScrDeckTheme.bgCard,
+          content: Text(
+            'HOST DISCONNECTED',
+            style: ScrDeckTheme.monoStyle(color: ScrDeckTheme.amber),
+          ),
+        ),
+      );
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    });
+
     // Fallback simulation timer when hardware decoder stream is idle
     telemetryTimer = Timer.periodic(const Duration(milliseconds: 1000), (timer) {
       if (!mounted) return;
@@ -130,6 +146,7 @@ class _DisplayHudScreenState extends State<DisplayHudScreen> {
     telemetryTimer?.cancel();
     _telemetrySub?.cancel();
     _clipboardSub?.cancel();
+    _sessionSub?.cancel();
     NativeBridge.instance.setKeepScreenOn(false);
     NativeBridge.instance.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

@@ -715,6 +715,11 @@ public protocol ScrDeckClientSessionProtocol : AnyObject {
      */
     func getRttLatencyMs()  -> Float
     
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */
+    func isConnected()  -> Bool
+    
     func isPrivacyMuted()  -> Bool
     
     /**
@@ -851,6 +856,16 @@ open func disconnect() {try! rustCall() {
 open func getRttLatencyMs() -> Float {
     return try!  FfiConverterFloat.lift(try! rustCall() {
     uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */
+open func isConnected() -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -1716,6 +1731,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_get_rtt_latency_ms() != 48387) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_connected() != 43387) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_privacy_muted() != 43490) {
