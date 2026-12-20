@@ -50,9 +50,9 @@ typedef void (*UniffiRustFutureContinuationCallback)(uint64_t, int8_t
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_FREE
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_FREE
-typedef void (*UniffiForeignFutureFree)(uint64_t
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK
+typedef void (*UniffiForeignFutureDroppedCallback)(uint64_t
     );
 
 #endif
@@ -62,299 +62,291 @@ typedef void (*UniffiCallbackInterfaceFree)(uint64_t
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE
-typedef struct UniffiForeignFuture {
-    uint64_t handle;
-    UniffiForeignFutureFree _Nonnull free;
-} UniffiForeignFuture;
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLONE
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLONE
+typedef uint64_t (*UniffiCallbackInterfaceClone)(uint64_t
+    );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U8
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U8
-typedef struct UniffiForeignFutureStructU8 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK_STRUCT
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK_STRUCT
+typedef struct UniffiForeignFutureDroppedCallbackStruct {
+    uint64_t handle;
+    UniffiForeignFutureDroppedCallback _Nonnull free;
+} UniffiForeignFutureDroppedCallbackStruct;
+
+#endif
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U8
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U8
+typedef struct UniffiForeignFutureResultU8 {
     uint8_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU8;
+} UniffiForeignFutureResultU8;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U8
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U8
-typedef void (*UniffiForeignFutureCompleteU8)(uint64_t, UniffiForeignFutureStructU8
+typedef void (*UniffiForeignFutureCompleteU8)(uint64_t, UniffiForeignFutureResultU8
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I8
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I8
-typedef struct UniffiForeignFutureStructI8 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I8
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I8
+typedef struct UniffiForeignFutureResultI8 {
     int8_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI8;
+} UniffiForeignFutureResultI8;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I8
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I8
-typedef void (*UniffiForeignFutureCompleteI8)(uint64_t, UniffiForeignFutureStructI8
+typedef void (*UniffiForeignFutureCompleteI8)(uint64_t, UniffiForeignFutureResultI8
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U16
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U16
-typedef struct UniffiForeignFutureStructU16 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U16
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U16
+typedef struct UniffiForeignFutureResultU16 {
     uint16_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU16;
+} UniffiForeignFutureResultU16;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U16
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U16
-typedef void (*UniffiForeignFutureCompleteU16)(uint64_t, UniffiForeignFutureStructU16
+typedef void (*UniffiForeignFutureCompleteU16)(uint64_t, UniffiForeignFutureResultU16
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I16
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I16
-typedef struct UniffiForeignFutureStructI16 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I16
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I16
+typedef struct UniffiForeignFutureResultI16 {
     int16_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI16;
+} UniffiForeignFutureResultI16;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I16
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I16
-typedef void (*UniffiForeignFutureCompleteI16)(uint64_t, UniffiForeignFutureStructI16
+typedef void (*UniffiForeignFutureCompleteI16)(uint64_t, UniffiForeignFutureResultI16
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U32
-typedef struct UniffiForeignFutureStructU32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U32
+typedef struct UniffiForeignFutureResultU32 {
     uint32_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU32;
+} UniffiForeignFutureResultU32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U32
-typedef void (*UniffiForeignFutureCompleteU32)(uint64_t, UniffiForeignFutureStructU32
+typedef void (*UniffiForeignFutureCompleteU32)(uint64_t, UniffiForeignFutureResultU32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I32
-typedef struct UniffiForeignFutureStructI32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I32
+typedef struct UniffiForeignFutureResultI32 {
     int32_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI32;
+} UniffiForeignFutureResultI32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I32
-typedef void (*UniffiForeignFutureCompleteI32)(uint64_t, UniffiForeignFutureStructI32
+typedef void (*UniffiForeignFutureCompleteI32)(uint64_t, UniffiForeignFutureResultI32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U64
-typedef struct UniffiForeignFutureStructU64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U64
+typedef struct UniffiForeignFutureResultU64 {
     uint64_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU64;
+} UniffiForeignFutureResultU64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U64
-typedef void (*UniffiForeignFutureCompleteU64)(uint64_t, UniffiForeignFutureStructU64
+typedef void (*UniffiForeignFutureCompleteU64)(uint64_t, UniffiForeignFutureResultU64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I64
-typedef struct UniffiForeignFutureStructI64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I64
+typedef struct UniffiForeignFutureResultI64 {
     int64_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI64;
+} UniffiForeignFutureResultI64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I64
-typedef void (*UniffiForeignFutureCompleteI64)(uint64_t, UniffiForeignFutureStructI64
+typedef void (*UniffiForeignFutureCompleteI64)(uint64_t, UniffiForeignFutureResultI64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F32
-typedef struct UniffiForeignFutureStructF32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F32
+typedef struct UniffiForeignFutureResultF32 {
     float returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructF32;
+} UniffiForeignFutureResultF32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F32
-typedef void (*UniffiForeignFutureCompleteF32)(uint64_t, UniffiForeignFutureStructF32
+typedef void (*UniffiForeignFutureCompleteF32)(uint64_t, UniffiForeignFutureResultF32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F64
-typedef struct UniffiForeignFutureStructF64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F64
+typedef struct UniffiForeignFutureResultF64 {
     double returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructF64;
+} UniffiForeignFutureResultF64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F64
-typedef void (*UniffiForeignFutureCompleteF64)(uint64_t, UniffiForeignFutureStructF64
+typedef void (*UniffiForeignFutureCompleteF64)(uint64_t, UniffiForeignFutureResultF64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_POINTER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_POINTER
-typedef struct UniffiForeignFutureStructPointer {
-    void*_Nonnull returnValue;
-    RustCallStatus callStatus;
-} UniffiForeignFutureStructPointer;
-
-#endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_POINTER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_POINTER
-typedef void (*UniffiForeignFutureCompletePointer)(uint64_t, UniffiForeignFutureStructPointer
-    );
-
-#endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_RUST_BUFFER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_RUST_BUFFER
-typedef struct UniffiForeignFutureStructRustBuffer {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_RUST_BUFFER
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_RUST_BUFFER
+typedef struct UniffiForeignFutureResultRustBuffer {
     RustBuffer returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructRustBuffer;
+} UniffiForeignFutureResultRustBuffer;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_RUST_BUFFER
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_RUST_BUFFER
-typedef void (*UniffiForeignFutureCompleteRustBuffer)(uint64_t, UniffiForeignFutureStructRustBuffer
+typedef void (*UniffiForeignFutureCompleteRustBuffer)(uint64_t, UniffiForeignFutureResultRustBuffer
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_VOID
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_VOID
-typedef struct UniffiForeignFutureStructVoid {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_VOID
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_VOID
+typedef struct UniffiForeignFutureResultVoid {
     RustCallStatus callStatus;
-} UniffiForeignFutureStructVoid;
+} UniffiForeignFutureResultVoid;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_VOID
-typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureStructVoid
+typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureResultVoid
     );
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CLONE_FFIDEVICEBROWSER
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CLONE_FFIDEVICEBROWSER
-void*_Nonnull uniffi_scrdeck_core_fn_clone_ffidevicebrowser(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+uint64_t uniffi_scrdeck_core_fn_clone_ffidevicebrowser(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_FREE_FFIDEVICEBROWSER
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_FREE_FFIDEVICEBROWSER
-void uniffi_scrdeck_core_fn_free_ffidevicebrowser(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_free_ffidevicebrowser(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_FFIDEVICEBROWSER_NEW
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_FFIDEVICEBROWSER_NEW
-void*_Nonnull uniffi_scrdeck_core_fn_constructor_ffidevicebrowser_new(RustCallStatus *_Nonnull out_status
+uint64_t uniffi_scrdeck_core_fn_constructor_ffidevicebrowser_new(RustCallStatus *_Nonnull out_status
     
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_FFIDEVICEBROWSER_POLL_HOST
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_FFIDEVICEBROWSER_POLL_HOST
-RustBuffer uniffi_scrdeck_core_fn_method_ffidevicebrowser_poll_host(void*_Nonnull ptr, uint32_t timeout_ms, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_scrdeck_core_fn_method_ffidevicebrowser_poll_host(uint64_t ptr, uint32_t timeout_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_FFIDEVICEBROWSER_STOP
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_FFIDEVICEBROWSER_STOP
-void uniffi_scrdeck_core_fn_method_ffidevicebrowser_stop(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_ffidevicebrowser_stop(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CLONE_SCRDECKCLIENTSESSION
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CLONE_SCRDECKCLIENTSESSION
-void*_Nonnull uniffi_scrdeck_core_fn_clone_scrdeckclientsession(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+uint64_t uniffi_scrdeck_core_fn_clone_scrdeckclientsession(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_FREE_SCRDECKCLIENTSESSION
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_FREE_SCRDECKCLIENTSESSION
-void uniffi_scrdeck_core_fn_free_scrdeckclientsession(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_free_scrdeckclientsession(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_SCRDECKCLIENTSESSION_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_CONSTRUCTOR_SCRDECKCLIENTSESSION_CONNECT
-void*_Nonnull uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(RustBuffer host_ip, uint16_t host_port, RustBuffer device_name, uint32_t screen_width, uint32_t screen_height, float scale_factor, RustBuffer display_mode, RustBuffer pairing_pin, RustBuffer expected_fingerprint, RustCallStatus *_Nonnull out_status
+uint64_t uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(RustBuffer host_ip, uint16_t host_port, RustBuffer device_name, uint32_t screen_width, uint32_t screen_height, float scale_factor, RustBuffer display_mode, RustBuffer pairing_pin, RustBuffer expected_fingerprint, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_DISCONNECT
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_DISCONNECT
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_GET_RTT_LATENCY_MS
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_GET_RTT_LATENCY_MS
-float uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+float uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_IS_CONNECTED
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_IS_CONNECTED
-int8_t uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+int8_t uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_IS_PRIVACY_MUTED
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_IS_PRIVACY_MUTED
-int8_t uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_privacy_muted(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+int8_t uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_privacy_muted(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_POLL_INCOMING_CLIPBOARD
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_POLL_INCOMING_CLIPBOARD
-RustBuffer uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_incoming_clipboard(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_incoming_clipboard(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_POLL_VIDEO_CHUNK
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_POLL_VIDEO_CHUNK
-RustBuffer uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_video_chunk(void*_Nonnull ptr, uint32_t timeout_ms, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_video_chunk(uint64_t ptr, uint32_t timeout_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_CLIPBOARD
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_CLIPBOARD
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_clipboard(void*_Nonnull ptr, RustBuffer text, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_clipboard(uint64_t ptr, RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_CURSOR_MOVE
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_CURSOR_MOVE
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_cursor_move(void*_Nonnull ptr, float dx, float dy, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_cursor_move(uint64_t ptr, float dx, float dy, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_KEY
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_KEY
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_key(void*_Nonnull ptr, uint32_t key_code, RustBuffer state, RustBuffer modifiers, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_key(uint64_t ptr, uint32_t key_code, RustBuffer state, RustBuffer modifiers, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_MOUSE_BUTTON
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_MOUSE_BUTTON
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_mouse_button(void*_Nonnull ptr, RustBuffer button, RustBuffer state, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_mouse_button(uint64_t ptr, RustBuffer button, RustBuffer state, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_SCROLL
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SEND_SCROLL
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(void*_Nonnull ptr, float dx, float dy, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(uint64_t ptr, float dx, float dy, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SET_DISPLAY_MODE
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SET_DISPLAY_MODE
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(void*_Nonnull ptr, RustBuffer mode, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(uint64_t ptr, RustBuffer mode, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SET_PRIVACY_MUTED
 #define UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_METHOD_SCRDECKCLIENTSESSION_SET_PRIVACY_MUTED
-void uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_privacy_muted(void*_Nonnull ptr, int8_t muted, RustCallStatus *_Nonnull out_status
+void uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_privacy_muted(uint64_t ptr, int8_t muted, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SCRDECK_CORE_FN_FUNC_SCRDECK_CORE_VERSION
@@ -581,26 +573,6 @@ void ffi_scrdeck_core_rust_future_free_f64(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_COMPLETE_F64
 #define UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_COMPLETE_F64
 double ffi_scrdeck_core_rust_future_complete_f64(uint64_t handle, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_POLL_POINTER
-#define UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_POLL_POINTER
-void ffi_scrdeck_core_rust_future_poll_pointer(uint64_t handle, UniffiRustFutureContinuationCallback _Nonnull callback, uint64_t callback_data
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_CANCEL_POINTER
-#define UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_CANCEL_POINTER
-void ffi_scrdeck_core_rust_future_cancel_pointer(uint64_t handle
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_FREE_POINTER
-#define UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_FREE_POINTER
-void ffi_scrdeck_core_rust_future_free_pointer(uint64_t handle
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_COMPLETE_POINTER
-#define UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_COMPLETE_POINTER
-void*_Nonnull ffi_scrdeck_core_rust_future_complete_pointer(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_SCRDECK_CORE_RUST_FUTURE_POLL_RUST_BUFFER

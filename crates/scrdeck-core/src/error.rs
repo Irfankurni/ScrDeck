@@ -3,7 +3,7 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum Error {
     #[error("Serialization error: {0}")]
-    Serialization(#[from] bincode::Error),
+    Serialization(String),
 
     #[error("QUIC connection error: {0}")]
     QuicConnect(#[from] quinn::ConnectError),

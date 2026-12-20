@@ -22,27 +22,27 @@ gui = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-build"]
 [dependencies]
 scrdeck-core = { path = "../scrdeck-core" }
 scrap = "0.5"
-openh264 = "0.6"
+openh264 = "0.9"
 
 # Tauri v2
-tauri = { version = "2.2", features = ["tray-icon"], optional = true }
-tauri-plugin-opener = { version = "2", optional = true }
+tauri = { version = "2.12", features = ["tray-icon"], optional = true }
+tauri-plugin-opener = { version = "2.7", optional = true }
 
 # QR Code generation for pairing
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # CLI Arguments
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-if-addrs = "0.13"
+if-addrs = "0.15"
 
 # Direct USB (Android Open Accessory)
 nusb = "0.2"
 
 # Async & Runtime
-tokio = { version = "1.43", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 ring = "0.17"
 
 # Logging
@@ -57,4 +57,4 @@ tempfile = "3"
 libc = "0.2"
 
 [build-dependencies]
-tauri-build = { version = "2.2", optional = true }
+tauri-build = { version = "2.7", optional = true }
