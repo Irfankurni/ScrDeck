@@ -42,7 +42,11 @@ impl DeviceBrowser {
                 let instance_name = info.get_fullname().split('.').next().unwrap_or("").to_string();
                 let host_name = info.get_hostname().to_string();
                 let port = info.get_port();
-                let addresses: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+                let addresses: Vec<IpAddr> = info
+                    .get_addresses()
+                    .iter()
+                    .map(|ip| ip.to_ip_addr())
+                    .collect();
 
                 let device_name = info
                     .get_property_val_str("name")
@@ -69,8 +73,8 @@ impl DeviceBrowser {
                 }))
             }
             Ok(_) => Ok(None),
-            Err(flume::RecvTimeoutError::Timeout) => Ok(None),
-            Err(flume::RecvTimeoutError::Disconnected) => {
+            Err(mdns_sd::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mdns_sd::RecvTimeoutError::Disconnected) => {
                 Err(Error::Discovery("Service browser channel disconnected".into()))
             }
         }

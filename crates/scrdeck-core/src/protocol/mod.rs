@@ -18,10 +18,13 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Serialize any ScrDeck protocol packet to binary bytes using bincode
 pub fn serialize_packet<T: Serialize>(packet: &T) -> Result<Vec<u8>> {
-    bincode::serialize(packet).map_err(Into::into)
+    bincode::serde::encode_to_vec(packet, bincode::config::standard())
+        .map_err(|e| crate::error::Error::Serialization(e.to_string()))
 }
 
 /// Deserialize binary bytes to a ScrDeck protocol packet using bincode
 pub fn deserialize_packet<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    bincode::deserialize(bytes).map_err(Into::into)
+    let (packet, _) = bincode::serde::decode_from_slice(bytes, bincode::config::standard())
+        .map_err(|e| crate::error::Error::Serialization(e.to_string()))?;
+    Ok(packet)
 }

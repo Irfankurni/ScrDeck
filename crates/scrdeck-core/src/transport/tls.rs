@@ -32,7 +32,7 @@ pub fn generate_self_signed_cert() -> Result<(Vec<CertificateDer<'static>>, Priv
         .map_err(|e| Error::Tls(format!("Failed to generate self-signed cert: {e}")))?;
 
     let cert_der = cert.cert.der().to_vec();
-    let key_der = cert.key_pair.serialize_der();
+    let key_der = cert.signing_key.serialize_der();
 
     let certs = vec![CertificateDer::from(cert_der)];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der));

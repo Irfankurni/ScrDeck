@@ -1,6 +1,7 @@
 use crate::capture::{bgra_to_nv12, bgra_to_yuv420};
 use openh264::encoder::{
-    Encoder, EncoderConfig, FrameType as OpenH264FrameType, RateControlMode, UsageType,
+    BitRate, Encoder, EncoderConfig, FrameRate, FrameType as OpenH264FrameType, RateControlMode,
+    UsageType,
 };
 use openh264::formats::YUVSlices;
 use openh264::Timestamp;
@@ -916,11 +917,11 @@ impl OpenH264Encoder {
     fn build_encoder(target_fps: u32, bitrate_kbps: u32) -> Result<Encoder, String> {
         let config = EncoderConfig::new()
             .usage_type(UsageType::ScreenContentRealTime)
-            .max_frame_rate(target_fps.clamp(1, 120) as f32)
-            .set_bitrate_bps(bitrate_kbps.clamp(500, 50_000) * 1000)
+            .max_frame_rate(FrameRate::from_hz(target_fps.clamp(1, 120) as f32))
+            .bitrate(BitRate::from_bps(bitrate_kbps.clamp(500, 50_000) * 1000))
             .rate_control_mode(RateControlMode::Bitrate)
-            .enable_skip_frame(false)
-            .set_multiple_thread_idc(0);
+            .skip_frames(false)
+            .num_threads(0);
 
         Encoder::with_api_config(openh264::OpenH264API::from_source(), config)
             .map_err(|e| format!("Failed to initialize OpenH264 encoder: {e}"))

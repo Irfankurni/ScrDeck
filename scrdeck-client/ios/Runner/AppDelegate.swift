@@ -12,10 +12,12 @@ import UIKit
     private var telemetryEventChannel: FlutterEventChannel?
     private var clipboardEventChannel: FlutterEventChannel?
     private var discoveryEventChannel: FlutterEventChannel?
+    private var sessionEventChannel: FlutterEventChannel?
 
     private var telemetryEventSink: FlutterEventSink?
     private var clipboardEventSink: FlutterEventSink?
     private var discoveryEventSink: FlutterEventSink?
+    private var sessionEventSink: FlutterEventSink?
 
     private var videoDecoder: VideoToolboxDecoder?
     private var textureRegistry: FlutterTextureRegistry?
@@ -60,6 +62,13 @@ import UIKit
             self?.discoveryEventSink = sink
         }, onCancel: { [weak self] in
             self?.discoveryEventSink = nil
+        }))
+
+        sessionEventChannel = FlutterEventChannel(name: "com.scrdeck/session", binaryMessenger: messenger)
+        sessionEventChannel?.setStreamHandler(StreamHandler(onListen: { [weak self] sink in
+            self?.sessionEventSink = sink
+        }, onCancel: { [weak self] in
+            self?.sessionEventSink = nil
         }))
     }
 
@@ -262,18 +271,26 @@ import UIKit
                             self?.videoDecoder?.feedSample(data: chunk.payload, isKeyframe: chunk.isKeyframe)
                         }
                     } catch ScrDeckError.SessionClosed {
+                        self?.handleRemoteDisconnect(session: session)
                         break
                     } catch {
-                        if self?.activeSession !== session { break }
+                        if self?.activeSession !== session || !session.isConnected() {
+                            self?.handleRemoteDisconnect(session: session)
+                            break
+                        }
                         Thread.sleep(forTimeInterval: 0.01)
                     }
                 }
             }
         }
 
-        // Incoming clipboard loop
+        // Incoming clipboard & connection-liveness loop
         DispatchQueue.global(qos: .background).async { [weak self] in
-            while self?.activeSession != nil {
+            while self?.activeSession === session {
+                if !session.isConnected() {
+                    self?.handleRemoteDisconnect(session: session)
+                    break
+                }
                 if let text = try? session.pollIncomingClipboard() {
                     DispatchQueue.main.async {
                         self?.clipboardEventSink?(text)
@@ -282,6 +299,18 @@ import UIKit
                     Thread.sleep(forTimeInterval: 0.1)
                 }
             }
+        }
+    }
+
+    private func handleRemoteDisconnect(session: ScrDeckClientSession) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.activeSession === session else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
+            session.disconnect()
+            self.activeSession = nil
+            self.videoDecoder?.stop()
+            self.videoDecoder = nil
+            self.sessionEventSink?("closed")
         }
     }
 }

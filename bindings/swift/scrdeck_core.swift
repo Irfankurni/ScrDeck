@@ -39,6 +39,74 @@ fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -281,7 +349,7 @@ private func makeRustCall<T, E: Swift.Error>(
     _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T,
     errorHandler: ((RustBuffer) throws -> E)?
 ) throws -> T {
-    uniffiEnsureInitialized()
+    uniffiEnsureScrdeckCoreInitialized()
     var callStatus = RustCallStatus.init()
     let returnedVal = callback(&callStatus)
     try uniffiCheckCallStatus(callStatus: callStatus, errorHandler: errorHandler)
@@ -352,18 +420,29 @@ private func uniffiTraitInterfaceCallWithError<T, E>(
         callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
     }
 }
-fileprivate class UniffiHandleMap<T> {
-    private var map: [UInt64: T] = [:]
+// Initial value and increment amount for handles. 
+// These ensure that SWIFT handles always have the lowest bit set
+fileprivate let UNIFFI_HANDLEMAP_INITIAL: UInt64 = 1
+fileprivate let UNIFFI_HANDLEMAP_DELTA: UInt64 = 2
+
+fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
+    // All mutation happens with this lock held, which is why we implement @unchecked Sendable.
     private let lock = NSLock()
-    private var currentHandle: UInt64 = 1
+    private var map: [UInt64: T] = [:]
+    private var currentHandle: UInt64 = UNIFFI_HANDLEMAP_INITIAL
 
     func insert(obj: T) -> UInt64 {
         lock.withLock {
-            let handle = currentHandle
-            currentHandle += 1
-            map[handle] = obj
-            return handle
+            return doInsert(obj)
         }
+    }
+
+    // Low-level insert function, this assumes `lock` is held.
+    private func doInsert(_ obj: T) -> UInt64 {
+        let handle = currentHandle
+        currentHandle += UNIFFI_HANDLEMAP_DELTA
+        map[handle] = obj
+        return handle
     }
 
      func get(handle: UInt64) throws -> T {
@@ -372,6 +451,15 @@ fileprivate class UniffiHandleMap<T> {
                 throw UniffiInternalError.unexpectedStaleHandle
             }
             return obj
+        }
+    }
+
+     func clone(handle: UInt64) throws -> UInt64 {
+        try lock.withLock {
+            guard let obj = map[handle] else {
+                throw UniffiInternalError.unexpectedStaleHandle
+            }
+            return doInsert(obj)
         }
     }
 
@@ -499,7 +587,11 @@ fileprivate struct FfiConverterString: FfiConverter {
             return String()
         }
         let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
-        return String(bytes: bytes, encoding: String.Encoding.utf8)!
+        // Use Swift's native UTF-8 decoder; `String(bytes:encoding:.utf8)` goes
+        // through Foundation's NSString and silently strips a leading U+FEFF BOM.
+        // Invalid UTF-8 substitutes U+FFFD instead of trapping (unreachable
+        // given Rust's `String` invariant).
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static func lower(_ value: String) -> RustBuffer {
@@ -515,7 +607,8 @@ fileprivate struct FfiConverterString: FfiConverter {
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
         let len: Int32 = try readInt(&buf)
-        return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
     }
 
     public static func write(_ value: String, into buf: inout [UInt8]) {
@@ -549,7 +642,7 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 /**
  * mDNS Host Discovery Browser for Mobile
  */
-public protocol FfiDeviceBrowserProtocol : AnyObject {
+public protocol FfiDeviceBrowserProtocol: AnyObject, Sendable {
     
     /**
      * Polls for the next discovered host on the LAN
@@ -562,62 +655,65 @@ public protocol FfiDeviceBrowserProtocol : AnyObject {
     func stop() 
     
 }
-
 /**
  * mDNS Host Discovery Browser for Mobile
  */
-open class FfiDeviceBrowser:
-    FfiDeviceBrowserProtocol {
-    fileprivate let pointer: UnsafeMutableRawPointer!
+open class FfiDeviceBrowser: FfiDeviceBrowserProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
 
-    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public struct NoPointer {
+    public struct NoHandle {
         public init() {}
     }
 
     // TODO: We'd like this to be `private` but for Swifty reasons,
     // we can't implement `FfiConverter` without making this `required` and we can't
     // make it `required` without making it `public`.
-    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-        self.pointer = pointer
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
     }
 
     // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
     //
     // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public init(noPointer: NoPointer) {
-        self.pointer = nil
+    public init(noHandle: NoHandle) {
+        self.handle = 0
     }
 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-        return try! rustCall { uniffi_scrdeck_core_fn_clone_ffidevicebrowser(self.pointer, $0) }
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_scrdeck_core_fn_clone_ffidevicebrowser(self.handle, $0) }
     }
 public convenience init()throws  {
-    let pointer =
-        try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_constructor_ffidevicebrowser_new($0
+    let handle =
+        try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_constructor_ffidevicebrowser_new(uniffiCallStatus
     )
 }
-    self.init(unsafeFromRawPointer: pointer)
+    self.init(unsafeFromHandle: handle)
 }
 
     deinit {
-        guard let pointer = pointer else {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
             return
         }
 
-        try! rustCall { uniffi_scrdeck_core_fn_free_ffidevicebrowser(pointer, $0) }
+        try! rustCall { uniffi_scrdeck_core_fn_free_ffidevicebrowser(handle, $0) }
     }
 
     
@@ -626,10 +722,12 @@ public convenience init()throws  {
     /**
      * Polls for the next discovered host on the LAN
      */
-open func pollHost(timeoutMs: UInt32)throws  -> DiscoveredHostInfo? {
-    return try  FfiConverterOptionTypeDiscoveredHostInfo.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_ffidevicebrowser_poll_host(self.uniffiClonePointer(),
-        FfiConverterUInt32.lower(timeoutMs),$0
+open func pollHost(timeoutMs: UInt32)throws  -> DiscoveredHostInfo?  {
+    return try  FfiConverterOptionTypeDiscoveredHostInfo.lift(try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_ffidevicebrowser_poll_host(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(timeoutMs),uniffiCallStatus
     )
 })
 }
@@ -637,65 +735,60 @@ open func pollHost(timeoutMs: UInt32)throws  -> DiscoveredHostInfo? {
     /**
      * Stops browsing and cleans up mDNS socket
      */
-open func stop() {try! rustCall() {
-    uniffi_scrdeck_core_fn_method_ffidevicebrowser_stop(self.uniffiClonePointer(),$0
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_ffidevicebrowser_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
     
 
+    
 }
+
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeFfiDeviceBrowser: FfiConverter {
-
-    typealias FfiType = UnsafeMutableRawPointer
+    typealias FfiType = UInt64
     typealias SwiftType = FfiDeviceBrowser
 
-    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> FfiDeviceBrowser {
-        return FfiDeviceBrowser(unsafeFromRawPointer: pointer)
+    public static func lift(_ handle: UInt64) throws -> FfiDeviceBrowser {
+        return FfiDeviceBrowser(unsafeFromHandle: handle)
     }
 
-    public static func lower(_ value: FfiDeviceBrowser) -> UnsafeMutableRawPointer {
-        return value.uniffiClonePointer()
+    public static func lower(_ value: FfiDeviceBrowser) -> UInt64 {
+        return value.uniffiCloneHandle()
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDeviceBrowser {
-        let v: UInt64 = try readInt(&buf)
-        // The Rust code won't compile if a pointer won't fit in a UInt64.
-        // We have to go via `UInt` because that's the thing that's the size of a pointer.
-        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-        if (ptr == nil) {
-            throw UniffiInternalError.unexpectedNullPointer
-        }
-        return try lift(ptr!)
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
     }
 
     public static func write(_ value: FfiDeviceBrowser, into buf: inout [UInt8]) {
-        // This fiddling is because `Int` is the thing that's the same size as a pointer.
-        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+        writeInt(&buf, lower(value))
     }
 }
 
 
-
-
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiDeviceBrowser_lift(_ pointer: UnsafeMutableRawPointer) throws -> FfiDeviceBrowser {
-    return try FfiConverterTypeFfiDeviceBrowser.lift(pointer)
+public func FfiConverterTypeFfiDeviceBrowser_lift(_ handle: UInt64) throws -> FfiDeviceBrowser {
+    return try FfiConverterTypeFfiDeviceBrowser.lift(handle)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiDeviceBrowser_lower(_ value: FfiDeviceBrowser) -> UnsafeMutableRawPointer {
+@Sendable public func FfiConverterTypeFfiDeviceBrowser_lower(_ value: FfiDeviceBrowser) -> UInt64 {
     return FfiConverterTypeFfiDeviceBrowser.lower(value)
 }
+
+
 
 
 
@@ -703,7 +796,7 @@ public func FfiConverterTypeFfiDeviceBrowser_lower(_ value: FfiDeviceBrowser) ->
 /**
  * Active Client Session connecting to a Desktop Host
  */
-public protocol ScrDeckClientSessionProtocol : AnyObject {
+public protocol ScrDeckClientSessionProtocol: AnyObject, Sendable {
     
     /**
      * Disconnects the session cleanly
@@ -714,6 +807,11 @@ public protocol ScrDeckClientSessionProtocol : AnyObject {
      * Gets measured Round-Trip Time (RTT) in milliseconds
      */
     func getRttLatencyMs()  -> Float
+    
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */
+    func isConnected()  -> Bool
     
     func isPrivacyMuted()  -> Bool
     
@@ -763,63 +861,66 @@ public protocol ScrDeckClientSessionProtocol : AnyObject {
     func setPrivacyMuted(muted: Bool) 
     
 }
-
 /**
  * Active Client Session connecting to a Desktop Host
  */
-open class ScrDeckClientSession:
-    ScrDeckClientSessionProtocol {
-    fileprivate let pointer: UnsafeMutableRawPointer!
+open class ScrDeckClientSession: ScrDeckClientSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
 
-    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public struct NoPointer {
+    public struct NoHandle {
         public init() {}
     }
 
     // TODO: We'd like this to be `private` but for Swifty reasons,
     // we can't implement `FfiConverter` without making this `required` and we can't
     // make it `required` without making it `public`.
-    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-        self.pointer = pointer
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
     }
 
     // This constructor can be used to instantiate a fake object.
-    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
     //
     // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public init(noPointer: NoPointer) {
-        self.pointer = nil
+    public init(noHandle: NoHandle) {
+        self.handle = 0
     }
 
 #if swift(>=5.8)
     @_documentation(visibility: private)
 #endif
-    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-        return try! rustCall { uniffi_scrdeck_core_fn_clone_scrdeckclientsession(self.pointer, $0) }
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_scrdeck_core_fn_clone_scrdeckclientsession(self.handle, $0) }
     }
     // No primary constructor declared for this class.
 
     deinit {
-        guard let pointer = pointer else {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
             return
         }
 
-        try! rustCall { uniffi_scrdeck_core_fn_free_scrdeckclientsession(pointer, $0) }
+        try! rustCall { uniffi_scrdeck_core_fn_free_scrdeckclientsession(handle, $0) }
     }
 
     
     /**
      * Connects to a ScrDeck host endpoint over QUIC and performs protocol handshake
      */
-public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float, displayMode: FfiDisplayMode)throws  -> ScrDeckClientSession {
-    return try  FfiConverterTypeScrDeckClientSession.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
+public static func connect(hostIp: String, hostPort: UInt16, deviceName: String, screenWidth: UInt32, screenHeight: UInt32, scaleFactor: Float, displayMode: FfiDisplayMode, pairingPin: String?, expectedFingerprint: String?)throws  -> ScrDeckClientSession  {
+    return try  FfiConverterTypeScrDeckClientSession_lift(try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
     uniffi_scrdeck_core_fn_constructor_scrdeckclientsession_connect(
         FfiConverterString.lower(hostIp),
         FfiConverterUInt16.lower(hostPort),
@@ -827,7 +928,9 @@ public static func connect(hostIp: String, hostPort: UInt16, deviceName: String,
         FfiConverterUInt32.lower(screenWidth),
         FfiConverterUInt32.lower(screenHeight),
         FfiConverterFloat.lower(scaleFactor),
-        FfiConverterTypeFfiDisplayMode.lower(displayMode),$0
+        FfiConverterTypeFfiDisplayMode_lower(displayMode),
+        FfiConverterOptionString.lower(pairingPin),
+        FfiConverterOptionString.lower(expectedFingerprint),uniffiCallStatus
     )
 })
 }
@@ -837,8 +940,10 @@ public static func connect(hostIp: String, hostPort: UInt16, deviceName: String,
     /**
      * Disconnects the session cleanly
      */
-open func disconnect() {try! rustCall() {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(self.uniffiClonePointer(),$0
+open func disconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_disconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -846,16 +951,32 @@ open func disconnect() {try! rustCall() {
     /**
      * Gets measured Round-Trip Time (RTT) in milliseconds
      */
-open func getRttLatencyMs() -> Float {
+open func getRttLatencyMs() -> Float  {
     return try!  FfiConverterFloat.lift(try! rustCall() {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(self.uniffiClonePointer(),$0
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_get_rtt_latency_ms(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
     
-open func isPrivacyMuted() -> Bool {
+    /**
+     * Returns true while the underlying QUIC session is still open
+     */
+open func isConnected() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_privacy_muted(self.uniffiClonePointer(),$0
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_connected(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func isPrivacyMuted() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_is_privacy_muted(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -863,9 +984,11 @@ open func isPrivacyMuted() -> Bool {
     /**
      * Polls for incoming clipboard sync text from Host PC
      */
-open func pollIncomingClipboard() -> String? {
+open func pollIncomingClipboard() -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_incoming_clipboard(self.uniffiClonePointer(),$0
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_incoming_clipboard(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -873,10 +996,12 @@ open func pollIncomingClipboard() -> String? {
     /**
      * Polls for the next incoming video chunk or assembled frame from the unreliable datagram channel
      */
-open func pollVideoChunk(timeoutMs: UInt32)throws  -> FfiVideoChunk? {
-    return try  FfiConverterOptionTypeFfiVideoChunk.lift(try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_video_chunk(self.uniffiClonePointer(),
-        FfiConverterUInt32.lower(timeoutMs),$0
+open func pollVideoChunk(timeoutMs: UInt32)throws  -> FfiVideoChunk?  {
+    return try  FfiConverterOptionTypeFfiVideoChunk.lift(try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_poll_video_chunk(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(timeoutMs),uniffiCallStatus
     )
 })
 }
@@ -884,9 +1009,11 @@ open func pollVideoChunk(timeoutMs: UInt32)throws  -> FfiVideoChunk? {
     /**
      * Sends clipboard text to host (with hash-check loop prevention)
      */
-open func sendClipboard(text: String)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_clipboard(self.uniffiClonePointer(),
-        FfiConverterString.lower(text),$0
+open func sendClipboard(text: String)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_clipboard(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
     )
 }
 }
@@ -894,10 +1021,12 @@ open func sendClipboard(text: String)throws  {try rustCallWithError(FfiConverter
     /**
      * Sends relative cursor delta (dx, dy)
      */
-open func sendCursorMove(dx: Float, dy: Float)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_cursor_move(self.uniffiClonePointer(),
+open func sendCursorMove(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_cursor_move(
+            self.uniffiCloneHandle(),
         FfiConverterFloat.lower(dx),
-        FfiConverterFloat.lower(dy),$0
+        FfiConverterFloat.lower(dy),uniffiCallStatus
     )
 }
 }
@@ -905,11 +1034,13 @@ open func sendCursorMove(dx: Float, dy: Float)throws  {try rustCallWithError(Ffi
     /**
      * Sends keyboard key event
      */
-open func sendKey(keyCode: UInt32, state: FfiButtonState, modifiers: FfiKeyModifiers)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_key(self.uniffiClonePointer(),
+open func sendKey(keyCode: UInt32, state: FfiButtonState, modifiers: FfiKeyModifiers)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_key(
+            self.uniffiCloneHandle(),
         FfiConverterUInt32.lower(keyCode),
-        FfiConverterTypeFfiButtonState.lower(state),
-        FfiConverterTypeFfiKeyModifiers.lower(modifiers),$0
+        FfiConverterTypeFfiButtonState_lower(state),
+        FfiConverterTypeFfiKeyModifiers_lower(modifiers),uniffiCallStatus
     )
 }
 }
@@ -917,10 +1048,12 @@ open func sendKey(keyCode: UInt32, state: FfiButtonState, modifiers: FfiKeyModif
     /**
      * Sends mouse button event (left/right/middle click)
      */
-open func sendMouseButton(button: FfiMouseButton, state: FfiButtonState)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_mouse_button(self.uniffiClonePointer(),
-        FfiConverterTypeFfiMouseButton.lower(button),
-        FfiConverterTypeFfiButtonState.lower(state),$0
+open func sendMouseButton(button: FfiMouseButton, state: FfiButtonState)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_mouse_button(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeFfiMouseButton_lower(button),
+        FfiConverterTypeFfiButtonState_lower(state),uniffiCallStatus
     )
 }
 }
@@ -928,10 +1061,12 @@ open func sendMouseButton(button: FfiMouseButton, state: FfiButtonState)throws  
     /**
      * Sends scroll wheel delta (dx, dy)
      */
-open func sendScroll(dx: Float, dy: Float)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(self.uniffiClonePointer(),
+open func sendScroll(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_send_scroll(
+            self.uniffiCloneHandle(),
         FfiConverterFloat.lower(dx),
-        FfiConverterFloat.lower(dy),$0
+        FfiConverterFloat.lower(dy),uniffiCallStatus
     )
 }
 }
@@ -939,9 +1074,11 @@ open func sendScroll(dx: Float, dy: Float)throws  {try rustCallWithError(FfiConv
     /**
      * Switches active display pipeline mode on the connected host
      */
-open func setDisplayMode(mode: FfiDisplayMode)throws  {try rustCallWithError(FfiConverterTypeScrDeckError.lift) {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(self.uniffiClonePointer(),
-        FfiConverterTypeFfiDisplayMode.lower(mode),$0
+open func setDisplayMode(mode: FfiDisplayMode)throws   {try rustCallWithError(FfiConverterTypeScrDeckError_lift) {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_display_mode(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeFfiDisplayMode_lower(mode),uniffiCallStatus
     )
 }
 }
@@ -949,72 +1086,67 @@ open func setDisplayMode(mode: FfiDisplayMode)throws  {try rustCallWithError(Ffi
     /**
      * Toggles Privacy Mute (pausing 2-way clipboard sync)
      */
-open func setPrivacyMuted(muted: Bool) {try! rustCall() {
-    uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_privacy_muted(self.uniffiClonePointer(),
-        FfiConverterBool.lower(muted),$0
+open func setPrivacyMuted(muted: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_method_scrdeckclientsession_set_privacy_muted(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(muted),uniffiCallStatus
     )
 }
 }
     
 
+    
 }
+
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeScrDeckClientSession: FfiConverter {
-
-    typealias FfiType = UnsafeMutableRawPointer
+    typealias FfiType = UInt64
     typealias SwiftType = ScrDeckClientSession
 
-    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> ScrDeckClientSession {
-        return ScrDeckClientSession(unsafeFromRawPointer: pointer)
+    public static func lift(_ handle: UInt64) throws -> ScrDeckClientSession {
+        return ScrDeckClientSession(unsafeFromHandle: handle)
     }
 
-    public static func lower(_ value: ScrDeckClientSession) -> UnsafeMutableRawPointer {
-        return value.uniffiClonePointer()
+    public static func lower(_ value: ScrDeckClientSession) -> UInt64 {
+        return value.uniffiCloneHandle()
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScrDeckClientSession {
-        let v: UInt64 = try readInt(&buf)
-        // The Rust code won't compile if a pointer won't fit in a UInt64.
-        // We have to go via `UInt` because that's the thing that's the size of a pointer.
-        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-        if (ptr == nil) {
-            throw UniffiInternalError.unexpectedNullPointer
-        }
-        return try lift(ptr!)
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
     }
 
     public static func write(_ value: ScrDeckClientSession, into buf: inout [UInt8]) {
-        // This fiddling is because `Int` is the thing that's the same size as a pointer.
-        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+        writeInt(&buf, lower(value))
     }
 }
 
 
-
-
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeScrDeckClientSession_lift(_ pointer: UnsafeMutableRawPointer) throws -> ScrDeckClientSession {
-    return try FfiConverterTypeScrDeckClientSession.lift(pointer)
+public func FfiConverterTypeScrDeckClientSession_lift(_ handle: UInt64) throws -> ScrDeckClientSession {
+    return try FfiConverterTypeScrDeckClientSession.lift(handle)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeScrDeckClientSession_lower(_ value: ScrDeckClientSession) -> UnsafeMutableRawPointer {
+@Sendable public func FfiConverterTypeScrDeckClientSession_lower(_ value: ScrDeckClientSession) -> UInt64 {
     return FfiConverterTypeScrDeckClientSession.lower(value)
 }
+
+
 
 
 /**
  * Discovered host information from LAN mDNS
  */
-public struct DiscoveredHostInfo {
+public struct DiscoveredHostInfo: Equatable, Hashable {
     public var instanceName: String
     public var hostName: String
     public var ip: String
@@ -1032,43 +1164,15 @@ public struct DiscoveredHostInfo {
         self.osType = osType
         self.deviceName = deviceName
     }
+
+    
+
+    
 }
 
-
-
-extension DiscoveredHostInfo: Equatable, Hashable {
-    public static func ==(lhs: DiscoveredHostInfo, rhs: DiscoveredHostInfo) -> Bool {
-        if lhs.instanceName != rhs.instanceName {
-            return false
-        }
-        if lhs.hostName != rhs.hostName {
-            return false
-        }
-        if lhs.ip != rhs.ip {
-            return false
-        }
-        if lhs.port != rhs.port {
-            return false
-        }
-        if lhs.osType != rhs.osType {
-            return false
-        }
-        if lhs.deviceName != rhs.deviceName {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(instanceName)
-        hasher.combine(hostName)
-        hasher.combine(ip)
-        hasher.combine(port)
-        hasher.combine(osType)
-        hasher.combine(deviceName)
-    }
-}
-
+#if compiler(>=6)
+extension DiscoveredHostInfo: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1107,7 +1211,7 @@ public func FfiConverterTypeDiscoveredHostInfo_lift(_ buf: RustBuffer) throws ->
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDiscoveredHostInfo_lower(_ value: DiscoveredHostInfo) -> RustBuffer {
+@Sendable public func FfiConverterTypeDiscoveredHostInfo_lower(_ value: DiscoveredHostInfo) -> RustBuffer {
     return FfiConverterTypeDiscoveredHostInfo.lower(value)
 }
 
@@ -1115,7 +1219,7 @@ public func FfiConverterTypeDiscoveredHostInfo_lower(_ value: DiscoveredHostInfo
 /**
  * Input Key Modifiers for mobile keyboards
  */
-public struct FfiKeyModifiers {
+public struct FfiKeyModifiers: Equatable, Hashable {
     public var ctrl: Bool
     public var alt: Bool
     public var shift: Bool
@@ -1129,35 +1233,15 @@ public struct FfiKeyModifiers {
         self.shift = shift
         self.cmd = cmd
     }
+
+    
+
+    
 }
 
-
-
-extension FfiKeyModifiers: Equatable, Hashable {
-    public static func ==(lhs: FfiKeyModifiers, rhs: FfiKeyModifiers) -> Bool {
-        if lhs.ctrl != rhs.ctrl {
-            return false
-        }
-        if lhs.alt != rhs.alt {
-            return false
-        }
-        if lhs.shift != rhs.shift {
-            return false
-        }
-        if lhs.cmd != rhs.cmd {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(ctrl)
-        hasher.combine(alt)
-        hasher.combine(shift)
-        hasher.combine(cmd)
-    }
-}
-
+#if compiler(>=6)
+extension FfiKeyModifiers: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1192,7 +1276,7 @@ public func FfiConverterTypeFfiKeyModifiers_lift(_ buf: RustBuffer) throws -> Ff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiKeyModifiers_lower(_ value: FfiKeyModifiers) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiKeyModifiers_lower(_ value: FfiKeyModifiers) -> RustBuffer {
     return FfiConverterTypeFfiKeyModifiers.lower(value)
 }
 
@@ -1200,7 +1284,7 @@ public func FfiConverterTypeFfiKeyModifiers_lower(_ value: FfiKeyModifiers) -> R
 /**
  * Video Chunk for Hardware Decoder (MediaCodec / VideoToolbox)
  */
-public struct FfiVideoChunk {
+public struct FfiVideoChunk: Equatable, Hashable {
     public var frameId: UInt64
     public var chunkIndex: UInt32
     public var totalChunks: UInt32
@@ -1220,47 +1304,15 @@ public struct FfiVideoChunk {
         self.height = height
         self.payload = payload
     }
+
+    
+
+    
 }
 
-
-
-extension FfiVideoChunk: Equatable, Hashable {
-    public static func ==(lhs: FfiVideoChunk, rhs: FfiVideoChunk) -> Bool {
-        if lhs.frameId != rhs.frameId {
-            return false
-        }
-        if lhs.chunkIndex != rhs.chunkIndex {
-            return false
-        }
-        if lhs.totalChunks != rhs.totalChunks {
-            return false
-        }
-        if lhs.isKeyframe != rhs.isKeyframe {
-            return false
-        }
-        if lhs.width != rhs.width {
-            return false
-        }
-        if lhs.height != rhs.height {
-            return false
-        }
-        if lhs.payload != rhs.payload {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(frameId)
-        hasher.combine(chunkIndex)
-        hasher.combine(totalChunks)
-        hasher.combine(isKeyframe)
-        hasher.combine(width)
-        hasher.combine(height)
-        hasher.combine(payload)
-    }
-}
-
+#if compiler(>=6)
+extension FfiVideoChunk: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1301,19 +1353,26 @@ public func FfiConverterTypeFfiVideoChunk_lift(_ buf: RustBuffer) throws -> FfiV
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiVideoChunk_lower(_ value: FfiVideoChunk) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiVideoChunk_lower(_ value: FfiVideoChunk) -> RustBuffer {
     return FfiConverterTypeFfiVideoChunk.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
-public enum FfiButtonState {
+
+public enum FfiButtonState: Equatable, Hashable {
     
     case pressed
     case released
+
+
+
+
+
 }
 
+#if compiler(>=6)
+extension FfiButtonState: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1359,26 +1418,28 @@ public func FfiConverterTypeFfiButtonState_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiButtonState_lower(_ value: FfiButtonState) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiButtonState_lower(_ value: FfiButtonState) -> RustBuffer {
     return FfiConverterTypeFfiButtonState.lower(value)
 }
 
 
 
-extension FfiButtonState: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-public enum FfiDisplayMode {
+public enum FfiDisplayMode: Equatable, Hashable {
     
     case extend
     case mirror
     case inputOnly
+
+
+
+
+
 }
 
+#if compiler(>=6)
+extension FfiDisplayMode: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1430,26 +1491,28 @@ public func FfiConverterTypeFfiDisplayMode_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiDisplayMode_lower(_ value: FfiDisplayMode) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiDisplayMode_lower(_ value: FfiDisplayMode) -> RustBuffer {
     return FfiConverterTypeFfiDisplayMode.lower(value)
 }
 
 
 
-extension FfiDisplayMode: Equatable, Hashable {}
 
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
-public enum FfiMouseButton {
+public enum FfiMouseButton: Equatable, Hashable {
     
     case left
     case right
     case middle
+
+
+
+
+
 }
 
+#if compiler(>=6)
+extension FfiMouseButton: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1501,21 +1564,17 @@ public func FfiConverterTypeFfiMouseButton_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiMouseButton_lower(_ value: FfiMouseButton) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiMouseButton_lower(_ value: FfiMouseButton) -> RustBuffer {
     return FfiConverterTypeFfiMouseButton.lower(value)
 }
-
-
-
-extension FfiMouseButton: Equatable, Hashable {}
-
 
 
 
 /**
  * Unified Error type exposed to Kotlin & Swift
  */
-public enum ScrDeckError {
+public 
+enum ScrDeckError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
@@ -1528,8 +1587,21 @@ public enum ScrDeckError {
     case Protocol(msg: String
     )
     case SessionClosed
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
 }
 
+#if compiler(>=6)
+extension ScrDeckError: Sendable {}
+#endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -1597,12 +1669,18 @@ public struct FfiConverterTypeScrDeckError: FfiConverterRustBuffer {
 }
 
 
-extension ScrDeckError: Equatable, Hashable {}
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeScrDeckError_lift(_ buf: RustBuffer) throws -> ScrDeckError {
+    return try FfiConverterTypeScrDeckError.lift(buf)
+}
 
-extension ScrDeckError: Foundation.LocalizedError {
-    public var errorDescription: String? {
-        String(reflecting: self)
-    }
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeScrDeckError_lower(_ value: ScrDeckError) -> RustBuffer {
+    return FfiConverterTypeScrDeckError.lower(value)
 }
 
 #if swift(>=5.8)
@@ -1679,9 +1757,10 @@ fileprivate struct FfiConverterOptionTypeFfiVideoChunk: FfiConverterRustBuffer {
 /**
  * Helper function to retrieve version
  */
-public func scrdeckCoreVersion() -> String {
+public func scrdeckCoreVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_scrdeck_core_fn_func_scrdeck_core_version($0
+        uniffiCallStatus in
+    uniffi_scrdeck_core_fn_func_scrdeck_core_version(uniffiCallStatus
     )
 })
 }
@@ -1693,70 +1772,75 @@ private enum InitializationResult {
 }
 // Use a global variable to perform the versioning checks. Swift ensures that
 // the code inside is only computed once.
-private var initializationResult: InitializationResult = {
+private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 26
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_scrdeck_core_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_scrdeck_core_checksum_func_scrdeck_core_version() != 30523) {
+    if (uniffi_scrdeck_core_checksum_func_scrdeck_core_version() != 12224) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_ffidevicebrowser_poll_host() != 47215) {
+    if (uniffi_scrdeck_core_checksum_method_ffidevicebrowser_poll_host() != 35614) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_ffidevicebrowser_stop() != 32835) {
+    if (uniffi_scrdeck_core_checksum_method_ffidevicebrowser_stop() != 10820) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_disconnect() != 8966) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_disconnect() != 41657) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_get_rtt_latency_ms() != 48387) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_get_rtt_latency_ms() != 4290) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_privacy_muted() != 43490) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_connected() != 50786) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_incoming_clipboard() != 63331) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_is_privacy_muted() != 30370) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 49126) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_incoming_clipboard() != 19047) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_clipboard() != 55) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_poll_video_chunk() != 45038) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_cursor_move() != 17999) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_clipboard() != 46324) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_key() != 61652) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_cursor_move() != 320) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_mouse_button() != 25959) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_key() != 13747) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_scroll() != 34580) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_mouse_button() != 8682) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_display_mode() != 26641) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_send_scroll() != 6734) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_privacy_muted() != 59871) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_display_mode() != 4424) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 60507) {
+    if (uniffi_scrdeck_core_checksum_method_scrdeckclientsession_set_privacy_muted() != 39977) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 52117) {
+    if (uniffi_scrdeck_core_checksum_constructor_ffidevicebrowser_new() != 53055) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_scrdeck_core_checksum_constructor_scrdeckclientsession_connect() != 36255) {
         return InitializationResult.apiChecksumMismatch
     }
 
     return InitializationResult.ok
 }()
 
-private func uniffiEnsureInitialized() {
+// Make the ensure init function public so that other modules which have external type references to
+// our types can call it.
+public func uniffiEnsureScrdeckCoreInitialized() {
     switch initializationResult {
     case .ok:
         break

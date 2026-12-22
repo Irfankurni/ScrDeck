@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
         private const val TELEMETRY_CHANNEL = "com.scrdeck/telemetry"
         private const val CLIPBOARD_CHANNEL = "com.scrdeck/clipboard"
         private const val DISCOVERY_CHANNEL = "com.scrdeck/discovery"
+        private const val SESSION_CHANNEL = "com.scrdeck/session"
         private const val ADB_TUNNEL_HOST = "127.0.0.1"
         private const val ADB_TUNNEL_PORT = 7879
         private const val AOA_TUNNEL_PORT = 7880
@@ -59,6 +60,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
     private var telemetryEventSink: EventChannel.EventSink? = null
     private var clipboardEventSink: EventChannel.EventSink? = null
     private var discoveryEventSink: EventChannel.EventSink? = null
+    private var sessionEventSink: EventChannel.EventSink? = null
 
     private var videoDecoder: MediaCodecVideoDecoder? = null
     private var activeSession: ScrDeckClientSession? = null
@@ -123,6 +125,17 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                 }
                 override fun onCancel(arguments: Any?) {
                     discoveryEventSink = null
+                }
+            }
+        )
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, SESSION_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    sessionEventSink = events
+                }
+                override fun onCancel(arguments: Any?) {
+                    sessionEventSink = null
                 }
             }
         )
@@ -685,9 +698,13 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                             videoDecoder?.feedSample(chunk.payload, chunk.isKeyframe)
                         }
                     } catch (e: ScrDeckException.SessionClosed) {
+                        handleRemoteDisconnect(session)
                         break
                     } catch (e: Exception) {
-                        if (activeSession !== session) break
+                        if (activeSession !== session || !session.isConnected()) {
+                            handleRemoteDisconnect(session)
+                            break
+                        }
                         Thread.sleep(10)
                     }
                 }
@@ -698,10 +715,14 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             }
         }
 
-        // Incoming clipboard loop
+        // Incoming clipboard & connection-liveness loop (runs in both Video and Input-Only modes)
         Thread {
-            while (activeSession != null) {
+            while (activeSession === session) {
                 try {
+                    if (!session.isConnected()) {
+                        handleRemoteDisconnect(session)
+                        break
+                    }
                     val incoming = session.pollIncomingClipboard()
                     if (incoming != null) {
                         mainHandler.post { clipboardEventSink?.success(incoming) }
@@ -709,6 +730,7 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
                         Thread.sleep(100)
                     }
                 } catch (e: Exception) {
+                    handleRemoteDisconnect(session)
                     break
                 }
             }
@@ -716,6 +738,20 @@ class MainActivity : FlutterActivity(), MethodChannel.MethodCallHandler {
             name = "ScrDeck-ClipboardReceiveLoop"
             isDaemon = true
             start()
+        }
+    }
+
+    private fun handleRemoteDisconnect(session: ScrDeckClientSession) {
+        mainHandler.post {
+            if (activeSession !== session) return@post
+            Log.i(TAG, "Desktop host closed connection; closing mobile session")
+            applyKeepScreenOn(false)
+            try { session.disconnect() } catch (_: Exception) {}
+            activeSession = null
+            stopUsbBridge()
+            videoDecoder?.stop()
+            videoDecoder = null
+            sessionEventSink?.success("closed")
         }
     }
 

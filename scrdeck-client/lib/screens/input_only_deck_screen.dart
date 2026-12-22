@@ -30,6 +30,7 @@ class _InputOnlyDeckScreenState extends State<InputOnlyDeckScreen> {
   String lastClipboardSnippet = 'https://github.com/rust-lang/rust';
   int packetsInjected = 0;
   StreamSubscription? _clipboardSub;
+  StreamSubscription? _sessionSub;
 
   @override
   void initState() {
@@ -41,11 +42,26 @@ class _InputOnlyDeckScreenState extends State<InputOnlyDeckScreen> {
         lastStatus = 'CLIPBOARD SYNCED FROM HOST: ${text.length > 24 ? "${text.substring(0, 24)}..." : text}';
       });
     });
+
+    _sessionSub = NativeBridge.instance.sessionEventStream.listen((event) {
+      if (!mounted || event != 'closed') return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: ScrDeckTheme.bgCard,
+          content: Text(
+            'HOST DISCONNECTED',
+            style: ScrDeckTheme.monoStyle(color: ScrDeckTheme.amber),
+          ),
+        ),
+      );
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    });
   }
 
   @override
   void dispose() {
     _clipboardSub?.cancel();
+    _sessionSub?.cancel();
     NativeBridge.instance.disconnect();
     super.dispose();
   }
